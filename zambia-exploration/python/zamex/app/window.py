@@ -2,22 +2,24 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import QSettings, Qt
-from PySide6.QtGui import QFont, QFontDatabase
+from PySide6.QtCore import QSettings, Qt, Signal
+from PySide6.QtGui import QFontDatabase
 from PySide6.QtWidgets import (
     QApplication,
+    QButtonGroup,
     QDialog,
     QDialogButtonBox,
     QDockWidget,
     QDoubleSpinBox,
     QFileDialog,
     QFormLayout,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
-    QListWidget,
     QMainWindow,
     QMessageBox,
     QPlainTextEdit,
@@ -30,6 +32,7 @@ from PySide6.QtWidgets import (
 )
 
 from zamex.app import project as proj
+from zamex.app import theme
 from zamex.app.pages import (
     DroneDataPage,
     DronePage,
@@ -39,45 +42,129 @@ from zamex.app.pages import (
     ProspectivityPage,
     StartPage,
 )
-from zamex.app.resources import APP_NAME, access_hint, can_see, default_projects_dir
-from zamex.app.widgets import Job
+from zamex.app.resources import APP_NAME, access_hint, can_see, default_projects_dir, gcs_binary
+from zamex.app.status import project_status
+from zamex.app.widgets import Job, open_path
 
 PAGES = [("Start", StartPage), ("Project & data", ProjectPage), ("Prospectivity", ProspectivityPage),
          ("Drone survey", DronePage), ("Drone data", DroneDataPage), ("Field sampling", FieldPage),
          ("Geochemistry", GeochemPage)]
 
 
+GROUPS = [("Desk study", ("Start", "Project & data", "Prospectivity")), ("Drone", ("Drone survey", "Drone data")),
+          ("Field & lab", ("Field sampling", "Geochemistry"))]
+
+
+class Sidebar(QFrame):
+    """The steps in groups, each with its status: ✓ when done, or the number of problems to look at."""
+
+    currentRowChanged = Signal(int)  # noqa: N815  (the QListWidget signal the window used before)
+
+    def __init__(self, names: list[str]):
+        super().__init__()
+        self.setObjectName("sidebar")
+        self.setFixedWidth(212)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 4, 0, 0)
+        lay.setSpacing(2)
+        self.group = QButtonGroup(self)
+        self.items: dict[str, tuple[QPushButton, QLabel, QLabel]] = {}
+        index = {n: i for i, n in enumerate(names)}
+        for title, members in GROUPS:
+            g = QLabel(title.upper())
+            g.setObjectName("navGroup")
+            lay.addWidget(g)
+            for name in members:
+                b = QPushButton()
+                b.setObjectName("navItem")
+                b.setCheckable(True)
+                b.setCursor(Qt.CursorShape.PointingHandCursor)
+                row = QHBoxLayout(b)
+                row.setContentsMargins(12, 0, 10, 0)
+                label, badge = QLabel(name), QLabel()
+                for w in (label, badge):
+                    w.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+                badge.setFixedHeight(18)
+                badge.setMinimumWidth(18)
+                badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                row.addWidget(label)
+                row.addStretch(1)
+                row.addWidget(badge)
+                self.group.addButton(b, index[name])
+                lay.addWidget(b)
+                self.items[name] = (b, label, badge)
+        lay.addStretch(1)
+        foot = QFrame()
+        foot.setObjectName("sidebarFoot")
+        fl = QVBoxLayout(foot)
+        fl.setContentsMargins(14, 10, 12, 12)
+        self.tools = QLabel()
+        self.tools.setWordWrap(True)
+        self.tools.setTextFormat(Qt.TextFormat.RichText)
+        self.tools.setStyleSheet("font-size: 11px;")
+        fl.addWidget(self.tools)
+        lay.addWidget(foot)
+        self._row = -1
+        self.group.idClicked.connect(self.setCurrentRow)
+        self._style_labels()
+
+    def _style_labels(self):
+        for b, label, _ in self.items.values():
+            weight = 600 if b.isChecked() else 400
+            label.setStyleSheet(f"background: transparent; font-size: 13px; font-weight: {weight};")
+
+    def setCurrentRow(self, row: int) -> None:  # noqa: N802
+        self.group.button(row).setChecked(True)
+        self._style_labels()
+        if row != self._row:
+            self._row = row
+            self.currentRowChanged.emit(row)
+
+    def currentRow(self) -> int:  # noqa: N802
+        return self._row
+
+    def set_status(self, name: str, state: str, count: int = 0) -> None:
+        badge = self.items[name][2]
+        if state == "done":
+            badge.setText("✓")
+            badge.setStyleSheet(f"background: transparent; color: {theme.OK}; font-weight: 700;")
+        elif state == "attention":
+            badge.setText(str(count))
+            badge.setStyleSheet(f"background: {theme.WARN_FILL}; color: #ffffff; border-radius: 8px; padding: 0 6px; "
+                                "font-size: 11px; font-weight: 700;")
+        else:
+            badge.setText("")
+            badge.setStyleSheet("background: transparent;")
+
+
 class MainWindow(QMainWindow):
     def __init__(self, project=None):
         super().__init__()
+        theme.apply(QApplication.instance())
         self.setWindowTitle(APP_NAME)
         self.resize(1320, 860)
         self.settings = QSettings()
         self.cfg_path: Path | None = None
         self._job: Job | None = None
         self._buttons: list[tuple[QPushButton, bool]] = []
+        self.step_status: dict = {}
 
         central = QWidget()
+        central.setObjectName("central")
         outer = QVBoxLayout(central)
-        header = QHBoxLayout()
-        self.project_label = QLabel()
-        self.project_label.setTextFormat(Qt.TextFormat.RichText)
-        header.addWidget(self.project_label, 1)
-        outer.addLayout(header)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        outer.addWidget(self._project_bar())
 
         body = QHBoxLayout()
-        self.nav = QListWidget()
-        self.nav.setFixedWidth(190)
-        f = QFont()
-        f.setPointSize(13)
-        self.nav.setFont(f)
-        self.nav.setStyleSheet("QListWidget::item { padding: 9px 6px; }")
+        body.setContentsMargins(0, 0, 0, 0)
+        body.setSpacing(0)
+        self.nav = Sidebar([n for n, _ in PAGES])
         self.stack = QStackedWidget()
         self.pages = {}
         for name, cls in PAGES:
             page = cls(self)
             self.pages[name] = page
-            self.nav.addItem(name)
             self.stack.addWidget(page)
         self.nav.currentRowChanged.connect(self._show_row)
         body.addWidget(self.nav)
@@ -86,21 +173,30 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(central)
 
         self.console = QPlainTextEdit()
+        self.console.setObjectName("console")
         self.console.setReadOnly(True)
-        self.console.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
+        mono = QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont)
+        mono.setPixelSize(12)
+        self.console.setFont(mono)
         self.console.setMaximumBlockCount(5000)
         dock = QDockWidget("Activity log", self)
         dock.setWidget(self.console)
         dock.setFeatures(QDockWidget.DockWidgetFeature.DockWidgetMovable)
+        dock.setTitleBarWidget(self._log_bar())
         self.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, dock)
-        self.resizeDocks([dock], [140], Qt.Orientation.Vertical)
+        self.resizeDocks([dock], [130], Qt.Orientation.Vertical)
 
         self.busy = QProgressBar()
         self.busy.setRange(0, 0)
-        self.busy.setMaximumWidth(160)
+        self.busy.setMaximumWidth(150)
+        self.busy.setTextVisible(False)
         self.busy.hide()
         self.status = QLabel("Ready")
+        self.last_run = QLabel()
+        self.last_run.setObjectName("muted")
+        self.statusBar().setSizeGripEnabled(False)
         self.statusBar().addWidget(self.status, 1)
+        self.statusBar().addPermanentWidget(self.last_run)
         self.statusBar().addPermanentWidget(self.busy)
 
         start = Path(project) if project else self._last_project()
@@ -110,6 +206,46 @@ class MainWindow(QMainWindow):
             self._update_project_label()
             self.refresh_all()
         self.nav.setCurrentRow(0)
+
+    def _project_bar(self) -> QFrame:
+        bar = QFrame()
+        bar.setObjectName("projectBar")
+        hl = QHBoxLayout(bar)
+        hl.setContentsMargins(16, 8, 12, 8)
+        hl.setSpacing(8)
+        self.project_label = QLabel()
+        self.project_label.setTextFormat(Qt.TextFormat.RichText)
+        hl.addWidget(self.project_label, 1)
+        self.chips = [QLabel() for _ in range(3)]
+        for i, chip in enumerate(self.chips):
+            chip.setObjectName("chipAccent" if i == 0 else "chip")
+            hl.addWidget(chip)
+        hl.addSpacing(6)
+        hl.addWidget(self.button("Configuration…", lambda: self.pages["Project & data"].edit_config()))
+        hl.addWidget(self.button("Open project folder", lambda: open_path(self.project_root())))
+        return bar
+
+    def _log_bar(self) -> QFrame:
+        bar = QFrame()
+        bar.setObjectName("dockBar")
+        hl = QHBoxLayout(bar)
+        hl.setContentsMargins(12, 2, 8, 2)
+        title = QLabel("Activity log")
+        title.setStyleSheet("font-weight: 600;")
+        hl.addWidget(title)
+        hl.addStretch(1)
+        for text, slot in (("Save log…", self._save_log), ("Clear", self.console.clear)):
+            b = QPushButton(text)
+            b.setFlat(True)
+            b.clicked.connect(slot)
+            hl.addWidget(b)
+        return bar
+
+    def _save_log(self):
+        path, _ = QFileDialog.getSaveFileName(self, "Save the activity log",
+                                              str(self.project_root() / "activity_log.txt"), "Text (*.txt)")
+        if path:
+            Path(path).write_text(self.console.toPlainText(), encoding="utf-8")
 
     # ---- project -----------------------------------------------------------------------------
     def config(self):
@@ -156,14 +292,22 @@ class MainWindow(QMainWindow):
         return recent[0] if recent else None
 
     def _update_project_label(self):
-        if self.cfg_path:
-            cfg = self.config()
-            name = cfg.name if cfg else "?"
-            self.project_label.setText(f"<b>Project:</b> {name} &nbsp; <span style='color:#777'>"
-                                       f"{self.project_root()}</span>")
+        cfg = self.config() if self.cfg_path else None
+        if cfg is not None:
+            name = (proj.read_config(self.cfg_path).get("project") or {}).get("description") or cfg.name
+            self.project_label.setText(f"<span style='font-size:14px'><b>Project:</b> {name}</span>&nbsp;&nbsp; "
+                                       f"<span style='color:{theme.MUTED}'>{self.project_root()}</span>")
             self.setWindowTitle(f"{APP_NAME} · {name}")
+            texts = [cfg.model.commodity, cfg.crs, f"{cfg.resolution_m:g} m cells"]
         else:
-            self.project_label.setText("<b>No project open</b>: run the demo, or create or open a project.")
+            self.project_label.setText("<span style='font-size:14px'><b>No project open</b></span>&nbsp;&nbsp; "
+                                       f"<span style='color:{theme.MUTED}'>run the demo, or create or open a project"
+                                       "</span>")
+            self.setWindowTitle(APP_NAME)
+            texts = ["", "", ""]
+        for chip, text in zip(self.chips, texts):
+            chip.setText(text)
+            chip.setVisible(bool(text))
 
     def open_project(self):
         path, _ = QFileDialog.getOpenFileName(self, "Open project (choose its config/project.yaml)",
@@ -216,6 +360,7 @@ class MainWindow(QMainWindow):
             self._job = None
             self.busy.hide()
             self._set_enabled()
+            self.last_run.setText(f"Last run: {label} {'✖' if error else '✓'} {datetime.now():%H:%M}")
             if error:
                 self.status.setText(f"{label}: failed")
                 self.log(f"✖ {label} failed: {error.strip().splitlines()[0] if error.strip() else error}\n")
@@ -236,9 +381,9 @@ class MainWindow(QMainWindow):
 
     def wait(self) -> None:
         """Block until the running job finishes (for scripted use)."""
-        while self._job is not None:
+        while (job := self._job) is not None:  # the job can finish (and _job become None) inside processEvents
             QApplication.processEvents()
-            self._job.wait(50)
+            job.wait(50)
             QApplication.processEvents()
 
     def log(self, text: str) -> None:
@@ -256,6 +401,15 @@ class MainWindow(QMainWindow):
 
     def refresh_all(self):
         self._set_enabled()
+        cfg = self.config() if self.cfg_path else None
+        self.step_status = project_status(cfg, self.cfg_path) if cfg is not None else {}
+        for name in self.nav.items:
+            s = self.step_status.get(name)
+            self.nav.set_status(name, s.state if s else "", s.count if s else 0)
+        gcs = gcs_binary()
+        self.nav.tools.setText(f"<span style='color:{theme.OK if gcs else theme.FAINT}'>●</span> zamex-gcs "
+                               f"{'available' if gcs else 'not found'}<br><span style='color:{theme.MUTED}'>"
+                               f"Projects: {default_projects_dir()}</span>")
         for page in self.pages.values():
             try:
                 page.refresh()

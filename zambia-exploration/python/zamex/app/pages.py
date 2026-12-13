@@ -9,11 +9,12 @@ import importlib.util
 import json
 import re
 import subprocess
+from datetime import datetime
 from pathlib import Path
 
 import pandas as pd
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QFont, QGuiApplication
+from PySide6.QtGui import QFontDatabase, QGuiApplication
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -22,24 +23,29 @@ from PySide6.QtWidgets import (
     QDoubleSpinBox,
     QFileDialog,
     QFormLayout,
-    QGroupBox,
+    QFrame,
+    QGridLayout,
     QHBoxLayout,
     QInputDialog,
     QLabel,
     QLineEdit,
     QListWidget,
+    QListWidgetItem,
     QMessageBox,
     QPushButton,
     QSpinBox,
     QSplitter,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
 
 from zamex import geosoft
 from zamex.app import project as proj
+from zamex.app import status, theme
 from zamex.app.resources import access_hint, default_projects_dir, gcs_binary
-from zamex.app.widgets import ImageView, open_path, run_cli, set_table, table
+from zamex.app.status import S2_INDICES
+from zamex.app.widgets import Card, CaptureBars, ImageView, open_path, run_cli, set_table, table
 
 
 def _read_csv(path) -> pd.DataFrame | None:
@@ -55,8 +61,6 @@ def _read_layer(path, layer, columns=None) -> pd.DataFrame | None:
     return df[[c for c in columns if c in df.columns]] if columns else df
 
 
-#: The Sentinel-2 index grids that `s2-indices` writes (zamex.satellite.indices).
-S2_INDICES = ("iron_oxide", "clay_hydroxyl", "ndvi")
 S2_FOLDER = "data/raw/satellite"  # where `zamex s2-indices` writes them by default
 
 
@@ -87,24 +91,27 @@ class Page(QWidget):
         super().__init__()
         self.win = win
         self.layout_ = QVBoxLayout(self)
+        self.layout_.setContentsMargins(20, 14, 20, 12)
+        self.layout_.setSpacing(8)
         head = QLabel(self.title)
-        f = QFont()
-        f.setPointSize(18)
-        f.setBold(True)
-        head.setFont(f)
+        head.setObjectName("pageTitle")
         self.layout_.addWidget(head)
         if self.intro:
             intro = QLabel(self.intro)
+            intro.setObjectName("pageIntro")
             intro.setWordWrap(True)
-            intro.setStyleSheet("color: #444;")
             self.layout_.addWidget(intro)
         self.actions = QHBoxLayout()
+        self.actions.setSpacing(7)
         self.layout_.addLayout(self.actions)
 
-    def add_action(self, text: str, slot, needs_project: bool = True, tip: str = "") -> QPushButton:
+    def add_action(self, text: str, slot, needs_project: bool = True, tip: str = "",
+                   primary: bool = False) -> QPushButton:
         b = self.win.button(text, slot, needs_project)
         if tip:
             b.setToolTip(tip)
+        if primary:
+            b.setProperty("primary", True)  # the page's main action: copper, see theme.STYLE
         self.actions.addWidget(b)
         return b
 
@@ -119,6 +126,50 @@ class Page(QWidget):
 
 
 # ---------------------------------------------------------------------------------------------
+STATE_TEXT = {status.DONE: ("✓ done", "OK"), status.ATTENTION: ("● look at this", "WARN"),
+              status.STARTED: ("◐ in progress", "MUTED"), status.TODO: ("○ not started", "MUTED")}
+STATE_BAR = {status.DONE: "#16a34a", status.ATTENTION: "#d97706", status.STARTED: "#d6d3d1", status.TODO: "#e7e5e4"}
+
+
+class StepCard(QFrame):
+    """One step on the Start page: where it stands, one or two facts, and a click opens its page."""
+
+    def __init__(self, name: str, open_page):
+        super().__init__()
+        self.setObjectName("stepCard")
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._open = open_page
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(12, 10, 12, 10)
+        lay.setSpacing(3)
+        top = QHBoxLayout()
+        title = QLabel(name)
+        title.setStyleSheet("font-weight: 700; font-size: 13px;")
+        self.state = QLabel()
+        top.addWidget(title)
+        top.addStretch(1)
+        top.addWidget(self.state)
+        lay.addLayout(top)
+        self.lines = QLabel()
+        self.lines.setStyleSheet(f"color: {theme.TEXT};")
+        lay.addWidget(self.lines)
+        link = QLabel("Open →")
+        link.setStyleSheet(f"color: {theme.ACCENT};")
+        lay.addWidget(link)
+        lay.addStretch(1)
+
+    def set_status(self, st) -> None:
+        text, colour = STATE_TEXT[st.state]
+        self.state.setText(text)
+        self.state.setStyleSheet(f"color: {getattr(theme, colour)}; font-size: 11px; font-weight: 600;")
+        self.lines.setText("<br>".join(st.lines))
+        self.setStyleSheet(f"QFrame#stepCard {{ border-top: 3px solid {STATE_BAR[st.state]}; }}")
+
+    def mousePressEvent(self, e):  # noqa: N802
+        self._open()
+        super().mousePressEvent(e)
+
+
 class StartPage(Page):
     title = "zamex Desktop"
     intro = ("Mineral exploration for Zambia: learn from geological, geophysical and satellite data, find targets, "
@@ -133,11 +184,45 @@ class StartPage(Page):
         self.add_action("Open project…", win.open_project, needs_project=False)
         self.finish_actions()
 
+        body = QHBoxLayout()
+        body.setSpacing(14)
+        left = QVBoxLayout()
+        left.setSpacing(10)
+        self.where = QLabel()
+        self.where.setObjectName("cardTitle")
+        left.addWidget(self.where)
+        self.grid_box = QWidget()
+        grid = QGridLayout(self.grid_box)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setSpacing(10)
+        self.step_cards = {}
+        for i, name in enumerate(status.STEPS):
+            self.step_cards[name] = StepCard(name, lambda n=name: self.win.show_page(n))
+            grid.addWidget(self.step_cards[name], i // 3, i % 3)
+        left.addWidget(self.grid_box)
+        self.callout = QFrame()
+        self.callout.setObjectName("callout")
+        cl = QHBoxLayout(self.callout)
+        cl.setContentsMargins(14, 10, 12, 10)
+        arrow = QLabel("→")
+        arrow.setStyleSheet(f"font-size: 20px; color: {theme.ACCENT};")
+        self.next_text = QLabel()
+        self.next_text.setWordWrap(True)
+        self.next_text.setTextFormat(Qt.TextFormat.RichText)
+        self.next_button = QPushButton()
+        self.next_button.setProperty("primary", True)
+        self.next_button.clicked.connect(lambda: self._next and self.win.show_page(self._next))
+        self._next: str | None = None
+        cl.addWidget(arrow)
+        cl.addWidget(self.next_text, 1)
+        cl.addWidget(self.next_button)
+        left.addWidget(self.callout)
         steps = QLabel(
-            "<b>How it works</b><ol>"
+            "<ol style='margin-left:-20px'>"
             "<li><b>Project &amp; data</b>: set the study area and add your maps, geophysics grids and occurrence "
             "list; compute Sentinel-2 alteration indices.</li>"
-            "<li><b>Prospectivity</b>: load the data, build features and train the model; see the map and ranked targets.</li>"
+            "<li><b>Prospectivity</b>: load the data, build features and train the model; see the map and ranked "
+            "targets.</li>"
             "<li><b>Drone survey</b>: flight plans over the best targets, checked for safety.</li>"
             "<li><b>Drone data</b>: import the flight logs and grid what the drone's sensor measured.</li>"
             "<li><b>Field sampling</b>: soil-sampling plan, phone forms (ODK/Kobo, QField) and an offline basemap; "
@@ -146,17 +231,37 @@ class StartPage(Page):
             "anomalies, which then improve the model.</li></ol>")
         steps.setWordWrap(True)
         steps.setTextFormat(Qt.TextFormat.RichText)
-        self.layout_.addWidget(steps)
+        self.how = Card("How it works", widget=steps, padded=True)
+        left.addWidget(self.how)
+        left.addStretch(1)
+        body.addLayout(left, 1)
 
-        box = QGroupBox("Recent projects (double-click to open)")
-        bl = QVBoxLayout(box)
+        right = QVBoxLayout()
+        right.setSpacing(10)
         self.recent = QListWidget()
-        self.recent.itemDoubleClicked.connect(lambda item: win.set_project(Path(item.text())))
-        bl.addWidget(self.recent)
-        self.layout_.addWidget(box, 1)
+        self.recent.itemDoubleClicked.connect(
+            lambda item: win.set_project(Path(item.data(Qt.ItemDataRole.UserRole))))
+        right.addWidget(Card("Recent projects", "double-click to open", self.recent), 1)
+        comp = Card("Components", padded=True)
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(10)
+        grid.setVerticalSpacing(5)
+        self.component_values = {}
+        for i, name in enumerate(("zamex-gcs (ground control)", "Earth Engine library", "XGBoost")):
+            grid.addWidget(QLabel(name), i, 0)
+            self.component_values[name] = QLabel()
+            grid.addWidget(self.component_values[name], i, 1, Qt.AlignmentFlag.AlignRight)
+        comp.body.addLayout(grid)
         self.components = QLabel()
-        self.components.setStyleSheet("color: #555;")
-        self.layout_.addWidget(self.components)
+        self.components.setObjectName("muted")
+        self.components.setWordWrap(True)
+        comp.body.addWidget(self.components)
+        right.addWidget(comp)
+        side = QWidget()
+        side.setLayout(right)
+        side.setFixedWidth(320)
+        body.addWidget(side)
+        self.layout_.addLayout(body, 1)
 
     def run_demo(self):
         folder = default_projects_dir() / "Demo (synthetic)"
@@ -175,11 +280,39 @@ class StartPage(Page):
     def refresh(self):
         self.recent.clear()
         for p in self.win.recent_projects():
-            self.recent.addItem(str(p))
-        gcs = gcs_binary()
-        self.components.setText(
-            f"Drone ground control (zamex-gcs): {'available' if gcs else 'not found'}   ·   "
-            f"Projects folder: {default_projects_dir()}")
+            root = proj.project_root(p) if p.suffix in (".yaml", ".yml") else p
+            item = QListWidgetItem(root.name)
+            item.setData(Qt.ItemDataRole.UserRole, str(p))
+            item.setToolTip(str(p))
+            self.recent.addItem(item)
+
+        for name, ok, yes, no in (("zamex-gcs (ground control)", gcs_binary() is not None, "available", "not found"),
+                                  ("Earth Engine library", earth_engine_available(), "installed", "not installed"),
+                                  ("XGBoost", xgboost_available(), "installed", "not installed")):
+            label = self.component_values[name]
+            label.setText(yes if ok else no)
+            label.setStyleSheet(f"color: {theme.OK if ok else theme.MUTED}; font-weight: {600 if ok else 400};")
+        self.components.setText(f"Projects folder: {default_projects_dir()}")
+
+        st = self.win.step_status
+        for w in (self.where, self.grid_box, self.callout):
+            w.setVisible(bool(st))
+        self.how.setVisible(not st)
+        if not st:
+            return
+        name = (proj.read_config(self.win.cfg_path).get("project") or {}).get("description") or self.cfg().name
+        self.where.setText(f"{name.upper()}: WHERE THINGS STAND")
+        for step, card in self.step_cards.items():
+            card.set_status(st[step])
+        nxt = status.next_step(st)
+        self._next = nxt[0] if nxt else None
+        if nxt:
+            self.next_text.setText(f"<b>Next: {nxt[1]}</b>")
+            self.next_button.setText(f"Open {nxt[0]}")
+        else:
+            self.next_text.setText("<b>Every step has results.</b> After new field or lab results, train the model "
+                                   "again on the Prospectivity page.")
+        self.next_button.setVisible(bool(nxt))
 
 
 # ---------------------------------------------------------------------------------------------
@@ -195,14 +328,15 @@ class ProjectPage(Page):
     def __init__(self, win):
         super().__init__(win)
         self.add_action("Save settings", self.save, tip="Study area and satellite settings")
-        self.add_action("Add data file…", self.add_data)
+        self.add_action("Add data file…", self.add_data, primary=True)
         self.add_action("Edit configuration file…", self.edit_config, tip="Advanced: all settings, as YAML")
         self.add_action("Open project folder", lambda: open_path(self.win.project_root()))
         self.finish_actions()
 
         split = QSplitter(Qt.Orientation.Horizontal)
-        area = QGroupBox("Study area")
-        form = QFormLayout(area)
+        area = Card("Study area", padded=True)
+        form = QFormLayout()
+        area.body.addLayout(form)
         self.name = QLineEdit()
         self.commodity = QComboBox()
         self.commodity.addItems(self.COMMODITIES)
@@ -228,6 +362,7 @@ class ProjectPage(Page):
         left = QWidget()
         ll = QVBoxLayout(left)
         ll.setContentsMargins(0, 0, 0, 0)
+        ll.setSpacing(10)
         ll.addWidget(area)
         ll.addWidget(self._satellite_box())
         ll.addStretch(1)
@@ -236,19 +371,21 @@ class ProjectPage(Page):
         right = QWidget()
         rl = QVBoxLayout(right)
         rl.setContentsMargins(0, 0, 0, 0)
-        rl.addWidget(QLabel("<b>Data layers</b>"))
-        self.layers = table()
-        rl.addWidget(self.layers, 2)
-        rl.addWidget(QLabel("<b>Data hub</b> (what has been loaded, and where it came from)"))
-        self.catalog = table()
-        rl.addWidget(self.catalog, 1)
+        self.layers, self.catalog = table(), table()
+        self.data_tabs = QTabWidget()
+        self.data_tabs.setDocumentMode(True)
+        self.data_tabs.addTab(self.layers, "Data layers")
+        self.data_tabs.addTab(self.catalog, "Data hub catalog")
+        self.data_tabs.setTabToolTip(1, "What has been loaded into the data hub, and where it came from")
+        rl.addWidget(Card(None, widget=self.data_tabs), 1)
         split.addWidget(right)
-        split.setSizes([380, 780])
+        split.setSizes([400, 760])
+        split.setChildrenCollapsible(False)
         self.layout_.addWidget(split, 1)
 
-    def _satellite_box(self) -> QGroupBox:
-        box = QGroupBox("Satellite: Sentinel-2 alteration indices")
-        bl = QVBoxLayout(box)
+    def _satellite_box(self) -> Card:
+        box = Card("Satellite: Sentinel-2 alteration indices", padded=True)
+        bl = box.body
         form = QFormLayout()
         self.gee_project = QLineEdit()
         self.gee_project.setPlaceholderText("your Google Cloud project id")
@@ -280,7 +417,7 @@ class ProjectPage(Page):
         self.s2_status = QLabel()
         self.s2_status.setWordWrap(True)
         self.s2_status.setTextFormat(Qt.TextFormat.RichText)
-        self.s2_status.setStyleSheet("color: #444;")
+        self.s2_status.setStyleSheet(f"color: {theme.MUTED};")
         bl.addWidget(self.s2_status)
         return box
 
@@ -368,9 +505,12 @@ class ProjectPage(Page):
         for sb, v in zip(self.bbox, cfg.bbox_wgs84):
             sb.setValue(v)
         self.resolution.setValue(int(cfg.resolution_m))
-        set_table(self.layers, pd.DataFrame(proj.layer_rows(self.win.cfg_path)))
+        rows = proj.layer_rows(self.win.cfg_path)
+        set_table(self.layers, pd.DataFrame(rows))
         cat = _read_csv(cfg.path("catalog"))
         set_table(self.catalog, cat[["name", "kind", "summary", "source", "ingested_utc"]] if cat is not None else None)
+        self.data_tabs.setTabText(0, f"Data layers ({len(rows)})")
+        self.data_tabs.setTabText(1, f"Data hub catalog ({0 if cat is None else len(cat)})")
 
     def save(self):
         raw = proj.read_config(self.win.cfg_path)
@@ -524,25 +664,34 @@ class ProspectivityPage(Page):
         self.add_action("2 · Build features", lambda: self._cli("Build features", "features"))
         self.add_action("3 · Train model", lambda: self._cli("Train the model", "train"))
         self.add_action("Run all steps", lambda: self._cli("Load, build and train", "run"),
-                        tip="Also writes drone survey plans for the top targets")
+                        tip="Also writes drone survey plans for the top targets", primary=True)
         self.finish_actions()
         self.layout_.addLayout(self._options_row())
         split = QSplitter(Qt.Orientation.Horizontal)
+        split.setChildrenCollapsible(False)
         left = QWidget()
         ll = QVBoxLayout(left)
         ll.setContentsMargins(0, 0, 0, 0)
+        ll.setSpacing(10)
+        self.quality = Card("Model quality", padded=True)
         self.metrics = QLabel("No model yet.")
         self.metrics.setWordWrap(True)
         self.metrics.setTextFormat(Qt.TextFormat.RichText)
         self.metrics.setAlignment(Qt.AlignmentFlag.AlignTop)
-        ll.addWidget(self.metrics)
-        ll.addWidget(QLabel("<b>Targets</b> (ranked; 'new target' = no known occurrence inside)"))
+        self.capture_caption = QLabel("Held-out occurrences in the best-scored part of the map "
+                                      "(black line: a random map)")
+        self.capture_caption.setObjectName("muted")
+        self.capture_caption.setWordWrap(True)
+        self.capture = CaptureBars()
+        for w in (self.metrics, self.capture_caption, self.capture):
+            self.quality.body.addWidget(w)
+        ll.addWidget(self.quality)
         self.targets = table()
-        ll.addWidget(self.targets, 1)
+        ll.addWidget(Card("Targets", "new target = no known occurrence inside", self.targets), 1)
         split.addWidget(left)
         self.map = ImageView("The prospectivity map appears here after training.")
-        split.addWidget(self.map)
-        split.setSizes([480, 700])
+        split.addWidget(Card("Prospectivity map", "score, targets and known occurrences", self.map))
+        split.setSizes([430, 700])
         self.layout_.addWidget(split, 1)
 
     def _options_row(self) -> QHBoxLayout:
@@ -627,14 +776,14 @@ class ProspectivityPage(Page):
             r = json.loads(rep.read_text())
             cv = r["cross_validation"]
             cap = cv["capture_of_held_out_positives"]
-            pct = lambda v: "–" if v is None else f"{v:.0%}"  # noqa: E731
+            self.capture.set_values(cap)
+            self.quality.note.setText(f"trained {datetime.fromtimestamp(rep.stat().st_mtime):%d %b %Y, %H:%M}")
             text = (f"<b>{r['commodity']} model</b> over {r['cells_modelled']:,} cells "
                     f"({r['occurrences']} known occurrences)<br>"
-                    f"Spatial cross-validation AUC: <b>{cv['mean_auc']:.2f}</b> (0.5 = random, 1 = perfect)<br>"
-                    f"Held-out occurrences in the top 5 / 10 / 20 % of the area: "
-                    f"<b>{pct(cap['top_5pct'])} / {pct(cap['top_10pct'])} / {pct(cap['top_20pct'])}</b> "
-                    f"(random: 5 / 10 / 20 %)<br>"
-                    f"Most useful inputs: {', '.join(r['top_features'][:4])}<br>"
+                    f"Spatial cross-validation AUC <b style='font-size:16px'>{cv['mean_auc']:.2f}</b> "
+                    f"<span style='color:{theme.MUTED}'>&nbsp;0.5 = random, 1 = perfect</span><br>"
+                    f"<span style='color:{theme.MUTED}'>Most useful inputs:</span> "
+                    f"{', '.join(r['top_features'][:4])}<br>"
                     f"Targets: <b>{r['targets']['count']}</b>, of which {r['targets']['new']} new")
             if "settings" in r:  # reports from before zamex Desktop had model options don't say
                 s = r["settings"]
@@ -648,6 +797,9 @@ class ProspectivityPage(Page):
             self.metrics.setText(text)
         else:
             self.metrics.setText("No model yet: run the steps above.")
+            self.capture.set_values(None)
+            self.quality.note.setText("")
+        self.capture_caption.setVisible(self.capture.isVisibleTo(self.quality))
         set_table(self.targets, _read_layer(out / "targets.gpkg", "targets",
                                             ["target_id", "status", "area_km2", "mean_score", "known_occurrences"]))
         self.map.set_image(out / "prospectivity.png")
@@ -666,21 +818,27 @@ class DronePage(Page):
         self.home.setPlaceholderText("launch point LON,LAT (optional; default: each target's centre)")
         self.home.setMinimumWidth(330)
         self.actions.addWidget(self.home)
-        self.add_action("Plan drone surveys", self.plan)
+        self.add_action("Plan drone surveys", self.plan, primary=True)
         self.add_action("Check flight plans of selected target", self.check)
         self.add_action("Open flight-plans folder", lambda: open_path(self.cfg().path("missions")))
         self.finish_actions()
         self.missions = table()
         self.missions.selectionModel().selectionChanged.connect(lambda *_: self._update_command())
-        self.layout_.addWidget(self.missions, 1)
-        box = QGroupBox("Flying a plan (in a terminal, with the RC transmitter in hand)")
-        bl = QHBoxLayout(box)
+        self.layout_.addWidget(Card("Flight plans", "select a target to see how to fly it", self.missions), 1)
+        box = Card("Flying a plan", "in a terminal, with the RC transmitter in hand", padded=True)
+        bl = QHBoxLayout()
         self.command = QLineEdit()
         self.command.setReadOnly(True)
+        self.command.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
         bl.addWidget(self.command, 1)
         copy = QPushButton("Copy command")
         copy.clicked.connect(lambda: QGuiApplication.clipboard().setText(self.command.text()))
         bl.addWidget(copy)
+        box.body.addLayout(bl)
+        note = QLabel("Flying is deliberately not a button: zamex-gcs runs the preflight checks, then asks you to "
+                      "type FLY.")
+        note.setObjectName("muted")
+        box.body.addWidget(note)
         self.layout_.addWidget(box)
 
     def plan(self):
@@ -846,7 +1004,8 @@ class DroneDataPage(Page):
 
     def __init__(self, win):
         super().__init__(win)
-        self.add_action("Import flight logs…", self.import_logs, tip="The CSV flight logs that zamex-gcs writes")
+        self.add_action("Import flight logs…", self.import_logs, tip="The CSV flight logs that zamex-gcs writes",
+                        primary=True)
         self.add_action("Grid a sensor survey…", self.choose_survey,
                         tip="Inverse-distance gridding of one reading column (the same code as zamex grid-drone)")
         self.add_action("Open drone folder", lambda: open_path(self._drone_dir()))
@@ -854,29 +1013,22 @@ class DroneDataPage(Page):
         self._grid_files: list[str] = []
 
         split = QSplitter(Qt.Orientation.Horizontal)
+        split.setChildrenCollapsible(False)
         left = QSplitter(Qt.Orientation.Vertical)
-        for label, attr in (("<b>Flights</b> (from zamex-gcs flight logs)", "flights"),
-                            ("<b>Flights per target</b> (logs are matched to flight plans by name)", "coverage")):
-            box = QWidget()
-            bl = QVBoxLayout(box)
-            bl.setContentsMargins(0, 0, 0, 0)
-            bl.addWidget(QLabel(label))
-            setattr(self, attr, table())
-            bl.addWidget(getattr(self, attr))
-            left.addWidget(box)
+        left.setChildrenCollapsible(False)
+        self.flights, self.coverage = table(), table()
+        left.addWidget(Card("Flights", "from zamex-gcs flight logs", self.flights))
+        left.addWidget(Card("Flights per target", "logs are matched to flight plans by name", self.coverage))
         split.addWidget(left)
-        right = QWidget()
-        rl = QVBoxLayout(right)
-        rl.setContentsMargins(0, 0, 0, 0)
-        rl.addWidget(QLabel("<b>Sensor grids</b> (select one to see its map)"))
+        right = Card("Sensor grids", "select one to see its map")
         self.grids = table()
-        self.grids.setMaximumHeight(160)
+        self.grids.setMaximumHeight(130)
         self.grids.selectionModel().selectionChanged.connect(lambda *_: self._show_grid())
-        rl.addWidget(self.grids)
+        right.body.addWidget(self.grids)
         self.map = ImageView("The map of a gridded survey appears here.")
-        rl.addWidget(self.map, 1)
+        right.body.addWidget(self.map, 1)
         split.addWidget(right)
-        split.setSizes([560, 620])
+        split.setSizes([600, 580])
         self.layout_.addWidget(split, 1)
 
     def _drone_dir(self) -> Path:
@@ -962,27 +1114,17 @@ class FieldPage(Page):
         self.add_action("Download offline basemap", self.basemap, tip="Needs internet: Sentinel-2 image + OpenStreetMap roads")
         self.add_action("Open QField folder", lambda: open_path(self.cfg().path("field") / "plan" / "qfield"))
         self.add_action("Open phone form (XLSForm)", lambda: open_path(self.cfg().path("field") / "plan" / "zamex_soil_form.xlsx"))
-        self.add_action("Import field records…", self.import_records)
+        self.add_action("Import field records…", self.import_records, primary=True)
         self.demo_btn = self.add_action("Run field-season demo", lambda: self.win.run(
             "Field-season demo (synthetic)", run_cli, ["demo-field", "-c", str(self.win.cfg_path)]),
             tip="Synthetic: plan, simulated crews, pXRF and lab, QA/QC, anomalies, retraining")
         self.finish_actions()
         split = QSplitter(Qt.Orientation.Vertical)
-        top = QWidget()
-        tl = QVBoxLayout(top)
-        tl.setContentsMargins(0, 0, 0, 0)
-        tl.addWidget(QLabel("<b>Sampling plan</b>"))
-        self.plan = table()
-        tl.addWidget(self.plan)
-        split.addWidget(top)
-        bottom = QWidget()
-        bl = QVBoxLayout(bottom)
-        bl.setContentsMargins(0, 0, 0, 0)
-        self.issues_label = QLabel("<b>Field-record problems</b> (latest import)")
-        bl.addWidget(self.issues_label)
-        self.issues = table()
-        bl.addWidget(self.issues)
-        split.addWidget(bottom)
+        split.setChildrenCollapsible(False)
+        self.plan, self.issues = table(), table()
+        split.addWidget(Card("Sampling plan", "sample sites per target, with QC inserts", self.plan))
+        self.issues_card = Card("Field-record problems", "latest import", self.issues)
+        split.addWidget(self.issues_card)
         self.layout_.addWidget(split, 1)
 
     def basemap(self):
@@ -1010,8 +1152,7 @@ class FieldPage(Page):
         set_table(self.plan, planned)
         issues = sorted((cfg.path("field") / "qa").glob("*_issues.csv"), key=lambda p: p.stat().st_mtime)
         set_table(self.issues, _read_csv(issues[-1]) if issues else None)
-        if issues:
-            self.issues_label.setText(f"<b>Field-record problems</b> in {issues[-1].name.replace('_issues.csv', '')}")
+        self.issues_card.note.setText(issues[-1].name.replace("_issues.csv", "") if issues else "no import yet")
 
 
 # ---------------------------------------------------------------------------------------------
@@ -1030,18 +1171,36 @@ class GeochemPage(Page):
             "Calibrate pXRF against the lab", run_cli, ["pxrf-calibrate", "-c", str(self.win.cfg_path)]))
         self.add_action("Run QA/QC…", self.qaqc)
         self.add_action("Find soil anomalies", lambda: self.win.run(
-            "Find soil anomalies", run_cli, ["soil-anomalies", "-c", str(self.win.cfg_path)]))
-        self.add_action("Open QA/QC report", lambda: open_path(self.cfg().path("field") / "qa" / "qaqc_report.xlsx"))
+            "Find soil anomalies", run_cli, ["soil-anomalies", "-c", str(self.win.cfg_path)]), primary=True)
         self.finish_actions()
         split = QSplitter(Qt.Orientation.Horizontal)
+        split.setChildrenCollapsible(False)
+        left = QWidget()
+        ll = QVBoxLayout(left)
+        ll.setContentsMargins(0, 0, 0, 0)
+        ll.setSpacing(10)
         self.summary = QLabel("No geochemistry yet.")
         self.summary.setWordWrap(True)
         self.summary.setTextFormat(Qt.TextFormat.RichText)
-        self.summary.setAlignment(Qt.AlignmentFlag.AlignTop)
-        split.addWidget(self.summary)
+        ll.addWidget(Card("In the hub", widget=self.summary, padded=True))
+        self.calibration = table()
+        ll.addWidget(Card("pXRF calibration", "log10 lab = a + b × log10 pXRF", self.calibration), 1)
+        qa_card = Card("QA/QC", "CRMs, blanks and duplicates", padded=True)
+        self.qa_text = QLabel()
+        self.qa_text.setWordWrap(True)
+        qa_card.body.addWidget(self.qa_text)
+        report = self.win.button("Open QA/QC report",
+                                 lambda: open_path(self.cfg().path("field") / "qa" / "qaqc_report.xlsx"))
+        row = QHBoxLayout()
+        row.addWidget(report)
+        row.addStretch(1)
+        qa_card.body.addLayout(row)
+        ll.addWidget(qa_card)
+        split.addWidget(left)
         self.map = ImageView("The soil anomaly map appears here.")
-        split.addWidget(self.map)
-        split.setSizes([420, 760])
+        self.map_card = Card("Soil anomalies", "one panel per target", self.map)
+        split.addWidget(self.map_card)
+        split.setSizes([400, 760])
         self.layout_.addWidget(split, 1)
 
     def _import(self, cmd, what):
@@ -1061,22 +1220,26 @@ class GeochemPage(Page):
         if cfg is None:
             return
         qa = cfg.path("field") / "qa"
-        parts = []
         cal = qa / "pxrf_calibration.json"
+        rows = None
         if cal.exists():
             from zamex.field.geochem import load_calibration
 
-            data = load_calibration(cal)
-            parts.append("<b>pXRF calibration</b> (log10 lab = a + b × log10 pXRF)<br>" + "<br>".join(
-                f"{el}: b = {c['slope']:.3f}, a = {c['intercept']:.3f}, R² = {c['r2']:.3f}, n = {c['n']}"
-                for el, c in data.items() if isinstance(c, dict) and "slope" in c))
+            rows = pd.DataFrame([{"element": el, "b": round(c["slope"], 3), "a": round(c["intercept"], 3),
+                                  "R²": round(c["r2"], 3), "n": c["n"]}
+                                 for el, c in load_calibration(cal).items() if isinstance(c, dict) and "slope" in c])
+        set_table(self.calibration, rows)
         tables = cfg.path("hub").parent / "tables"
-        for name, label in (("pxrf_samples", "pXRF samples"), ("lab_assays", "lab-assayed samples")):
-            if (tables / f"{name}.csv").exists():
-                parts.append(f"{len(pd.read_csv(tables / f'{name}.csv')):,} {label} in the hub")
-        if (qa / "qaqc_report.xlsx").exists():
-            parts.append("QA/QC report: see 'Open QA/QC report'")
-        self.summary.setText("<br><br>".join(parts) if parts else "No geochemistry yet: import pXRF or lab results.")
+        parts = [f"<b style='font-size:16px'>{len(pd.read_csv(tables / f'{name}.csv')):,}</b> {label}"
+                 for name, label in (("pxrf_samples", "pXRF samples"), ("lab_assays", "lab-assayed samples"))
+                 if (tables / f"{name}.csv").exists()]
+        self.summary.setText("<br>".join(parts) if parts else "No geochemistry yet: import pXRF or lab results.")
+        report = qa / "qaqc_report.xlsx"
+        self.qa_text.setText(f"Report written {datetime.fromtimestamp(report.stat().st_mtime):%d %b %Y, %H:%M}."
+                             if report.exists() else
+                             "No QA/QC report yet: ‘Run QA/QC…’ with your certified values.")
         maps = sorted((cfg.path("field") / "maps").glob("soil_*_log10.png"), key=lambda p: p.stat().st_mtime) \
             if (cfg.path("field") / "maps").exists() else []
+        self.map_card.note.setText(maps[-1].stem.replace("soil_", "").replace("_log10", "") + ", log10 ppm"
+                                   if maps else "one panel per target")
         self.map.set_image(maps[-1] if maps else None)

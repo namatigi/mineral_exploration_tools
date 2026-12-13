@@ -1,4 +1,4 @@
-"""Reusable pieces: background jobs with live output, a pandas table, a scaling image view."""
+"""Reusable pieces: background jobs with live output, a pandas table, a scaling image view, card panels."""
 
 from __future__ import annotations
 
@@ -9,10 +9,22 @@ import traceback
 import warnings
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QSize, Qt, QThread, QUrl, Signal
-from PySide6.QtGui import QDesktopServices, QPixmap
-from PySide6.QtWidgets import QHeaderView, QLabel, QSizePolicy, QTableView
+from PySide6.QtGui import QColor, QDesktopServices, QPainter, QPixmap
+from PySide6.QtWidgets import (
+    QFrame,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QSizePolicy,
+    QTableView,
+    QVBoxLayout,
+    QWidget,
+)
+
+from zamex.app import theme
 
 
 class _Stream(io.TextIOBase):
@@ -62,6 +74,11 @@ def run_cli(args: list[str]):
     return main(args)
 
 
+#: Status words in tables, coloured like the design's pills.
+STATUS_COLOURS = {"error": theme.BAD, "rejected": theme.BAD, "missing": theme.WARN, "warning": theme.WARN,
+                  "flagged": theme.WARN, "found": theme.OK, "new target": "#1d4ed8"}
+
+
 class PandasModel(QAbstractTableModel):
     def __init__(self, df: pd.DataFrame | None = None):
         super().__init__()
@@ -88,8 +105,11 @@ class PandasModel(QAbstractTableModel):
             if isinstance(v, float):
                 return f"{v:,.3f}".rstrip("0").rstrip(".") if abs(v) < 1e6 else f"{v:,.0f}"
             return str(v)
-        if role == Qt.ItemDataRole.TextAlignmentRole and isinstance(v, (int, float)) and not isinstance(v, bool):
+        numeric = isinstance(v, (int, float, np.integer, np.floating)) and not isinstance(v, (bool, np.bool_))
+        if role == Qt.ItemDataRole.TextAlignmentRole and numeric:
             return int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        if role == Qt.ItemDataRole.ForegroundRole and isinstance(v, str) and v.lower() in STATUS_COLOURS:
+            return QColor(STATUS_COLOURS[v.lower()])
         return None
 
     def headerData(self, section, orientation, role=Qt.ItemDataRole.DisplayRole):  # noqa: N802
@@ -109,6 +129,7 @@ def table(df: pd.DataFrame | None = None) -> QTableView:
     view.setSelectionBehavior(QTableView.SelectionBehavior.SelectRows)
     view.setSelectionMode(QTableView.SelectionMode.SingleSelection)
     view.setAlternatingRowColors(True)
+    view.setShowGrid(False)
     view.verticalHeader().setVisible(False)
     view.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
     view.horizontalHeader().setStretchLastSection(True)
@@ -129,7 +150,7 @@ class ImageView(QLabel):
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.setMinimumSize(320, 240)
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
-        self.setStyleSheet("QLabel { background: #f4f4f4; color: #777; border: 1px solid #ddd; }")
+        self.setStyleSheet(f"QLabel {{ background: #fafaf9; color: {theme.MUTED}; border: none; }}")
 
     def set_image(self, path) -> None:
         if path and Path(path).exists():
@@ -154,3 +175,84 @@ class ImageView(QLabel):
 def open_path(path) -> None:
     """Open a file or folder with the system's default app (Finder, Excel, ...)."""
     QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+
+
+class Card(QFrame):
+    """A white panel with a small upper-case title and an optional note on the right."""
+
+    def __init__(self, title: str | None, note: str = "", widget: QWidget | None = None, padded: bool = False):
+        """``title=None``: no header row (for a card whose content brings its own, such as tabs)."""
+        super().__init__()
+        self.setObjectName("card")
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(1, 1, 1, 1)
+        outer.setSpacing(0)
+        if title is not None:
+            head = QFrame()
+            head.setObjectName("cardHead")
+            self.head = QHBoxLayout(head)
+            self.head.setContentsMargins(11, 7, 10, 7)
+            self.head.setSpacing(8)
+            self.title = QLabel(title.upper())
+            self.title.setObjectName("cardTitle")
+            self.note = QLabel(note)
+            self.note.setObjectName("cardNote")
+            self.head.addWidget(self.title)
+            self.head.addStretch(1)
+            self.head.addWidget(self.note)
+            outer.addWidget(head)
+        self.body = QVBoxLayout()
+        self.body.setContentsMargins(*((12, 9, 12, 10) if padded else (0, 0, 0, 0)))
+        self.body.setSpacing(6)
+        outer.addLayout(self.body, 1)
+        if widget is not None:
+            self.body.addWidget(widget, 1)
+
+    def set_title(self, text: str) -> None:
+        self.title.setText(text.upper())
+
+
+class CaptureBars(QWidget):
+    """Held-out occurrences in the top 5 / 10 / 20 % of the map, each against what a random map would get."""
+
+    ROWS = (("Top 5 %", "top_5pct", 0.05), ("Top 10 %", "top_10pct", 0.10), ("Top 20 %", "top_20pct", 0.20))
+
+    def __init__(self):
+        super().__init__()
+        self.values: dict = {}
+        self.setFixedHeight(66)
+        self.setToolTip("Bar: share of held-out known occurrences inside the best-scored part of the map. "
+                        "Black line: what a random map would capture.")
+
+    def set_values(self, capture: dict | None) -> None:
+        self.values = capture or {}
+        self.setVisible(bool(capture))
+        self.update()
+
+    def paintEvent(self, _event):  # noqa: N802
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        label_w, value_w, h = 62, 44, 12
+        bar_w = max(10, self.width() - label_w - value_w - 12)
+        for i, (label, key, random_share) in enumerate(self.ROWS):
+            y = 4 + i * 21
+            p.setPen(QColor(theme.INK))
+            p.drawText(0, y - 2, label_w, h + 4, Qt.AlignmentFlag.AlignVCenter, label)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(theme.LINE_SOFT))
+            p.drawRoundedRect(label_w, y, bar_w, h, 3, 3)
+            v = self.values.get(key)
+            if v is not None:
+                p.setBrush(QColor(theme.ACCENT))
+                p.drawRoundedRect(label_w, y, max(2.0, bar_w * float(v)), h, 3, 3)
+            p.setBrush(QColor(theme.INK))
+            p.drawRect(int(label_w + bar_w * random_share) - 1, y - 3, 2, h + 6)
+            p.setPen(QColor(theme.INK))
+            font = p.font()
+            font.setBold(True)
+            p.setFont(font)
+            p.drawText(label_w + bar_w + 6, y - 2, value_w, h + 4,
+                       Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, "–" if v is None else f"{v:.0%}")
+            font.setBold(False)
+            p.setFont(font)
+        p.end()

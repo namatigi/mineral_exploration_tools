@@ -81,6 +81,13 @@ def test_window_runs_the_demo_and_shows_results(tmp_path):
     pros.bags.editingFinished.emit()
     assert "differ" not in pros.metrics.text()
     assert win.pages["Drone survey"].missions.model().rowCount() == 1
+    st = win.step_status  # the sidebar and Start page, read from the project's files
+    assert st["Prospectivity"].state == "done" and st["Drone survey"].state == "done"
+    assert st["Drone data"].state == "todo" and win.nav.items["Prospectivity"][2].text() == "✓"
+    from zamex.app.status import next_step
+
+    assert next_step(st) == ("Drone data", "import the flight logs after flying")
+    assert win.pages["Start"].next_button.text() == "Open Drone data"
     assert win.save_screenshots(tmp_path / "shots") == 0 and len(list((tmp_path / "shots").glob("*.png"))) == 7
 
 
