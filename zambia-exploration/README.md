@@ -102,6 +102,7 @@ The demo generates a fake Copperbelt-style area and runs the whole pipeline. Onl
 | `prospectivity.png` | quick-look map with targets and known occurrences |
 | `targets.gpkg` | ranked target polygons; status is "new target" or "known occurrence" |
 | `feature_importance.csv`, `model_report.json` | what drove the model, and the cross-validation metrics |
+| `model_runs.jsonl` | one line per training run (inputs, options, AUC, capture, targets), so runs can be compared; zamex Desktop shows it as the run history |
 | `missions/*.waypoints` | drone survey sorties (QGC WPL 110) for QGroundControl / Mission Planner |
 | `missions/survey_plan.gpkg`, `mission_summary.csv` | sorties as lines for QGIS; line-km and flight time per target |
 

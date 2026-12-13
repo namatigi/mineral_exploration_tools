@@ -35,6 +35,7 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QMessageBox,
     QPushButton,
+    QSizePolicy,
     QSpinBox,
     QSplitter,
     QTableView,
@@ -50,6 +51,7 @@ from zamex.app import status, theme
 from zamex.app.resources import access_hint, default_projects_dir, gcs_binary
 from zamex.app.mapview import MapView, map_data
 from zamex.app.status import S2_INDICES
+from zamex.model.history import describe_changes, read_runs
 from zamex.app.widgets import Card, CaptureBars, ImageView, open_path, run_cli, set_table, table
 
 
@@ -651,6 +653,28 @@ def xgboost_available() -> bool:
     return importlib.util.find_spec("xgboost") is not None
 
 
+def runs_frame(runs: list[dict]) -> pd.DataFrame | None:
+    """The run history as a table, latest first: what changed since the run before, and how it scored."""
+    if not runs:
+        return None
+    rows = []
+    for i, r in enumerate(runs):
+        prev = runs[i - 1] if i else None
+        auc = r.get("auc")
+        delta = None if prev is None or prev.get("auc") is None or auc is None else auc - prev["auc"]
+        arrow = "" if delta is None or abs(delta) < 0.005 else f"  {'▲' if delta > 0 else '▼'}{abs(delta):.2f}"
+        cap = (r.get("capture") or {}).get("top_10pct")
+        try:
+            when = f"{datetime.fromisoformat(r['trained_utc']).astimezone():%d %b %H:%M}"
+        except (KeyError, TypeError, ValueError):
+            when = ""
+        rows.append({"run": r.get("run", i + 1), "trained": when, "changes": describe_changes(prev, r),
+                     "AUC": "–" if auc is None else f"{auc:.2f}{arrow}",
+                     "top 10 %": "–" if cap is None else f"{cap:.0%}",
+                     "targets": f"{r.get('targets')} ({r.get('new_targets')} new)"})
+    return pd.DataFrame(rows[::-1])
+
+
 def _training_settings(source) -> dict:
     """The settings that change a trained model, from ModelSettings or a report's "settings"."""
     get = source.get if isinstance(source, dict) else lambda k, d=None: getattr(source, k, d)
@@ -690,9 +714,18 @@ class ProspectivityPage(Page):
         self.capture = CaptureBars()
         for w in (self.metrics, self.capture_caption, self.capture):
             self.quality.body.addWidget(w)
+        self.quality.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum)  # never cut short
         ll.addWidget(self.quality)
-        self.targets = table()
-        ll.addWidget(Card("Targets", "new target = no known occurrence inside", self.targets), 1)
+        self.targets, self.runs = table(), table()
+        self.targets.setToolTip("Ranked; ‘new target’ = no known occurrence inside. "
+                                "Click one to find it on the map.")
+        self.runs.setToolTip("Every training of this project, latest first. ‘Changes’ compares a run with the one "
+                             "before it; the arrow shows how the spatial cross-validation AUC moved.")
+        self.lists = QTabWidget()
+        self.lists.setDocumentMode(True)
+        self.lists.addTab(self.targets, "Targets")
+        self.lists.addTab(self.runs, "Run history")
+        ll.addWidget(Card(None, widget=self.lists), 1)
         split.addWidget(left)
         split.addWidget(self._map_card())
         split.setSizes([430, 700])
@@ -1011,7 +1044,8 @@ class ProspectivityPage(Page):
             cv = r["cross_validation"]
             cap = cv["capture_of_held_out_positives"]
             self.capture.set_values(cap)
-            self.quality.note.setText(f"trained {datetime.fromtimestamp(rep.stat().st_mtime):%d %b %Y, %H:%M}")
+            self.quality.note.setText((f"run {r['run']} · " if "run" in r else "")
+                                      + f"trained {datetime.fromtimestamp(rep.stat().st_mtime):%d %b %Y, %H:%M}")
             text = (f"<b>{r['commodity']} model</b> over {r['cells_modelled']:,} cells "
                     f"({r['occurrences']} known occurrences)<br>"
                     f"Spatial cross-validation AUC <b style='font-size:16px'>{cv['mean_auc']:.2f}</b> "
@@ -1033,9 +1067,14 @@ class ProspectivityPage(Page):
             self.metrics.setText("No model yet: run the steps above.")
             self.capture.set_values(None)
             self.quality.note.setText("")
+        runs = runs_frame(read_runs(out))
+        set_table(self.runs, runs)
+        self.lists.setTabText(1, f"Run history ({0 if runs is None else len(runs)})")
         self.capture_caption.setVisible(self.capture.isVisibleTo(self.quality))
-        set_table(self.targets, _read_layer(out / "targets.gpkg", "targets",
-                                            ["target_id", "status", "area_km2", "mean_score", "known_occurrences"]))
+        targets = _read_layer(out / "targets.gpkg", "targets",
+                              ["target_id", "status", "area_km2", "mean_score", "known_occurrences"])
+        set_table(self.targets, targets)
+        self.lists.setTabText(0, f"Targets ({0 if targets is None else len(targets)})")
         self._refresh_map(cfg)
 
 

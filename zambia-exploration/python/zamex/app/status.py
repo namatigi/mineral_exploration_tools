@@ -58,7 +58,8 @@ def prospectivity(cfg, cfg_path) -> StepStatus:
     if not rep.exists():
         return StepStatus(TODO, ["No model yet"])
     r = json.loads(rep.read_text())
-    return StepStatus(DONE, [f"AUC {r['cross_validation']['mean_auc']:.2f} · {r['occurrences']} known occurrences",
+    run = f"Run {r['run']}: " if "run" in r else ""
+    return StepStatus(DONE, [f"{run}AUC {r['cross_validation']['mean_auc']:.2f} · {r['occurrences']} occurrences",
                              f"{r['targets']['count']} targets, {r['targets']['new']} new"])
 
 

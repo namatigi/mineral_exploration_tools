@@ -26,6 +26,7 @@ from sklearn.metrics import roc_auc_score
 from zamex.config import Config, ModelSettings
 from zamex.features import FeatureStack
 from zamex.hub import Hub
+from zamex.model.history import previous_report, record_run
 from zamex.model.labels import positive_mask
 from zamex.model.spatial_cv import assign_folds, block_ids
 from zamex.model.targets import extract_targets
@@ -143,6 +144,7 @@ def run_model(cfg: Config, stack: FeatureStack | None = None, hub: Hub | None = 
     hub = hub or Hub(cfg)
     out_dir = cfg.path("outputs")
     out_dir.mkdir(parents=True, exist_ok=True)
+    previous = previous_report(out_dir)  # a model trained before runs were recorded becomes run 1
     stack = stack or FeatureStack.load(out_dir / "features.tif")
     grid, ms = stack.grid, cfg.model
     rng = np.random.default_rng(ms.random_state)
@@ -223,5 +225,6 @@ def run_model(cfg: Config, stack: FeatureStack | None = None, hub: Hub | None = 
             "feature_importance": str(out_dir / "feature_importance.csv"), "map": str(png),
         },
     }
+    report["run"] = record_run(out_dir, report, previous)  # model_runs.jsonl: every run, for comparing them
     (out_dir / "model_report.json").write_text(json.dumps(report, indent=2))
     return report

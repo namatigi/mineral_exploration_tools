@@ -90,6 +90,18 @@ def test_window_runs_the_demo_and_shows_results(tmp_path, monkeypatch):
     assert next_step(st) == ("Drone data", "import the flight logs after flying")
     assert win.pages["Start"].next_button.text() == "Open Drone data"
     _check_the_map(win, cfg, monkeypatch)
+
+    # the run history: train again with one more bag, and both runs are listed, latest first
+    runs = pros.runs.model().frame()
+    assert runs["run"].tolist() == [1] and runs["changes"].iloc[0].startswith("first recorded run")
+    pros.bags.setValue(3)
+    pros.bags.editingFinished.emit()
+    win.run("train", run_cli, ["train", "-c", str(cfg)])
+    win.wait()
+    runs = pros.runs.model().frame()
+    assert runs["run"].tolist() == [2, 1] and runs["changes"].iloc[0] == "2 → 3 bags"
+    assert json.loads((Config.load(cfg).path("outputs") / "model_report.json").read_text())["run"] == 2
+    assert pros.quality.note.text().startswith("run 2 · trained")
     assert win.save_screenshots(tmp_path / "shots") == 0 and len(list((tmp_path / "shots").glob("*.png"))) == 7
 
 
