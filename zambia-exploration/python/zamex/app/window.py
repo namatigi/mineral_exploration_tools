@@ -31,7 +31,7 @@ from PySide6.QtWidgets import (
 
 from zamex.app import project as proj
 from zamex.app.pages import DronePage, FieldPage, GeochemPage, ProjectPage, ProspectivityPage, StartPage
-from zamex.app.resources import APP_NAME, default_projects_dir
+from zamex.app.resources import APP_NAME, access_hint, can_see, default_projects_dir
 from zamex.app.widgets import Job
 
 PAGES = [("Start", StartPage), ("Project & data", ProjectPage), ("Prospectivity", ProspectivityPage),
@@ -95,7 +95,7 @@ class MainWindow(QMainWindow):
         self.statusBar().addPermanentWidget(self.busy)
 
         start = Path(project) if project else self._last_project()
-        if start and start.exists():
+        if start and can_see(start):
             self.set_project(start)
         else:
             self._update_project_label()
@@ -117,23 +117,29 @@ class MainWindow(QMainWindow):
     def project_root(self) -> Path:
         return proj.project_root(self.cfg_path) if self.cfg_path else default_projects_dir()
 
-    def set_project(self, cfg_path: Path) -> None:
+    def set_project(self, cfg_path: Path) -> bool:
         cfg_path = Path(cfg_path)
-        if cfg_path.is_dir():
-            cfg_path = cfg_path / "config" / proj.CONFIG_NAME
-        if not cfg_path.exists():
+        try:
+            if cfg_path.is_dir():
+                cfg_path = cfg_path / "config" / proj.CONFIG_NAME
+            cfg_path.read_bytes()  # readable, not just present: macOS can hide a folder's contents from the app
+        except FileNotFoundError:
             QMessageBox.warning(self, "Open project", f"No project configuration at {cfg_path}")
-            return
+            return False
+        except OSError as e:
+            QMessageBox.warning(self, "Open project", f"zamex Desktop can't read {cfg_path}:\n\n{e}\n\n{access_hint()}")
+            return False
         self.cfg_path = cfg_path.resolve()
         recent = [str(self.cfg_path)] + [p for p in self.recent_projects(as_str=True) if p != str(self.cfg_path)]
         self.settings.setValue("recent", recent[:8])
         self._update_project_label()
         self.refresh_all()
+        return True
 
     def recent_projects(self, as_str=False):
         items = self.settings.value("recent", []) or []
         items = [items] if isinstance(items, str) else list(items)
-        items = [p for p in items if Path(p).exists()]
+        items = [p for p in items if can_see(Path(p))]
         return items if as_str else [Path(p) for p in items]
 
     def _last_project(self):
@@ -161,6 +167,9 @@ class MainWindow(QMainWindow):
         if dlg.exec():
             try:
                 cfg = proj.create_project(dlg.folder(), dlg.name.text(), dlg.bbox(), resolution_m=dlg.resolution.value())
+            except OSError as e:
+                QMessageBox.warning(self, "New project", f"{e}\n\n{access_hint()}")
+                return
             except Exception as e:  # noqa: BLE001
                 QMessageBox.warning(self, "New project", str(e))
                 return

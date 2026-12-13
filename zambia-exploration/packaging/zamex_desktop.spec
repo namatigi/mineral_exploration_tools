@@ -214,6 +214,14 @@ if is_darwin:
             "NSHighResolutionCapable": True,
             "NSRequiresAquaSystemAppearance": False,  # follow the system dark/light mode
             "NSHumanReadableCopyright": "zamex project",
+            # macOS privacy (TCC): without these purpose strings a double-clicked app is silently refused
+            # access to these folders (PermissionError, no prompt). Projects live in ~/Documents/zamex projects,
+            # and GDAL opens sidecar files (.dbf/.shx/.prj) next to whatever file the user picks.
+            "NSDocumentsFolderUsageDescription": "zamex Desktop keeps your projects in Documents/zamex projects.",
+            "NSDesktopFolderUsageDescription": "zamex Desktop reads the data files you add from the Desktop.",
+            "NSDownloadsFolderUsageDescription": "zamex Desktop reads the data files you add from Downloads.",
+            "NSRemovableVolumesUsageDescription": "zamex Desktop reads and writes field data on USB drives and phones.",
+            "NSNetworkVolumesUsageDescription": "zamex Desktop reads and writes project data on network drives.",
         },
     )
     n = isolate_delocated_libraries(Path(app.name) / "Contents" / "Frameworks")

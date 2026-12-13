@@ -3,7 +3,8 @@
 #
 #     packaging/build_macos.sh
 #
-# Steps: build zamex-gcs (cargo, release) -> PyInstaller (packaging/zamex_desktop.spec)
+# Steps: rebuild the Rust extension (maturin, release) and zamex-gcs (cargo, release), both without
+# local home-folder paths -> PyInstaller (packaging/zamex_desktop.spec)
 # -> ad-hoc code signature -> frozen --selftest must print SELFTEST OK -> compressed DMG.
 #
 # Outputs (packaging/dist/):
@@ -56,7 +57,19 @@ DMG="$DIST/zamex-Desktop-$VERSION-macOS-$ARCH.dmg"
 echo "zamex $VERSION | $("$PY" -c 'import sys; print(sys.version.split()[0])') ($ARCH) | PyInstaller $PYI_VERSION | $(cargo --version)"
 echo "project: $ROOT"
 
-# ---------------------------------------------------------------------------------------------- zamex-gcs
+# ---------------------------------------------------------------------------------------------- Rust parts
+# Rust writes the source paths of its dependencies (~/.cargo/registry/...) into release binaries for
+# panic messages. Rewrite this machine's home folder to "~" so a published build does not carry it.
+export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$HOME=~"
+
+step "Building the Rust extension zamex._core (maturin develop --release)"
+MATURIN="$(dirname "$PY")/maturin"
+[[ -x "$MATURIN" ]] || die "maturin not found next to $PY (pip install -e '.[dev]')"
+command -v uv >/dev/null 2>&1 || export PATH="$HOME/.local/bin:$PATH"
+UV_FLAG=(); command -v uv >/dev/null 2>&1 && UV_FLAG=(--uv)
+(cd "$ROOT" && VIRTUAL_ENV="$(cd "$(dirname "$PY")/.." && pwd)" "$MATURIN" develop "${UV_FLAG[@]}" --release)
+"$PY" -c 'import zamex._core' || die "zamex._core does not import after rebuilding it"
+
 step "Building zamex-gcs (cargo build --release -p zamex-gcs)"
 cargo build --release -p zamex-gcs --manifest-path "$ROOT/Cargo.toml"
 GCS="$ROOT/target/release/zamex-gcs"

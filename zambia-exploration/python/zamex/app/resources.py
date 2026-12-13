@@ -37,3 +37,20 @@ def gcs_binary() -> Path | None:
 
 def default_projects_dir() -> Path:
     return Path.home() / "Documents" / "zamex projects"
+
+
+def can_see(path: Path) -> bool:
+    """Path.exists() that answers False, instead of raising, for a folder the app may not look into
+    (macOS privacy protection of Documents/Desktop/Downloads, an unplugged or offline drive)."""
+    try:
+        return Path(path).exists()
+    except OSError:
+        return False
+
+
+def access_hint() -> str:
+    """What to tell the user when a folder can't be read."""
+    if sys.platform == "darwin":
+        return ("If macOS asked whether zamex Desktop may access this folder and it was refused, allow it in "
+                "System Settings → Privacy & Security → Files and Folders → zamex Desktop, then try again.")
+    return "Check that the folder exists and that you have permission to read and write it."

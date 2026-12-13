@@ -82,3 +82,36 @@ def test_bundled_templates_match_the_cli_configs():
     root = Path(__file__).resolve().parents[1]
     assert template("demo.yaml").read_text() == (root / "config" / "demo.yaml").read_text()
     assert template("project.yaml").read_text() == (root / "config" / "pilot_area.yaml").read_text()
+
+
+@pytest.mark.skipif(os.name == "nt" or getattr(os, "geteuid", lambda: 1)() == 0,
+                    reason="needs POSIX permissions and a non-root user")
+def test_window_survives_a_project_folder_it_may_not_read(tmp_path, monkeypatch):
+    """macOS can refuse the app access to ~/Documents (the user clicked "Don't Allow"). Starting with,
+    or opening, a project there must show a message, not crash the app."""
+    from PySide6.QtWidgets import QApplication
+
+    from zamex.app import window as window_mod
+    from zamex.app.resources import can_see
+
+    app = QApplication.instance() or QApplication([])
+    app.setOrganizationName("zamex-test")
+    shown = []
+
+    class Box:  # records the warnings instead of opening modal dialogs
+        @staticmethod
+        def warning(_parent, _title, text):
+            shown.append(text)
+
+    monkeypatch.setattr(window_mod, "QMessageBox", Box)
+    cfg = proj.create_project(tmp_path / "Locked", "Locked", (27.6, -12.7, 28.0, -12.3), resolution_m=500)
+    (tmp_path / "Locked").chmod(0)
+    try:
+        assert not can_see(cfg)
+        win = window_mod.MainWindow(project=cfg)  # the last project is unreadable at startup
+        assert win.cfg_path is None
+        assert win.set_project(cfg) is False and shown, "explains instead of crashing"
+        assert str(cfg) not in win.recent_projects(as_str=True)
+        win.close()
+    finally:
+        (tmp_path / "Locked").chmod(0o755)

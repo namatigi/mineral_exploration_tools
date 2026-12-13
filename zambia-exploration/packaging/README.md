@@ -39,7 +39,9 @@ packaging/build_macos.sh
 
 It
 
-1. builds `target/release/zamex-gcs` (`cargo build --release -p zamex-gcs`);
+1. rebuilds the Rust extension (`maturin develop --release`) and builds `target/release/zamex-gcs`
+   (`cargo build --release -p zamex-gcs`), both with `--remap-path-prefix=$HOME=~`, so the published
+   binaries don't contain your home-folder path (Rust keeps dependency source paths for panic messages);
 2. runs PyInstaller with `zamex_desktop.spec` into `packaging/build` (intermediate) and `packaging/dist`;
 3. ad-hoc signs the app (`codesign --force --deep -s -`) and verifies the signature;
 4. runs the frozen app's `--selftest` and stops unless it prints `SELFTEST OK` and finds the bundled
@@ -57,8 +59,12 @@ The app is built for the architecture of the Python that runs PyInstaller: an In
 app, which also runs on Apple Silicon under Rosetta 2. For a native Apple Silicon app, run the same
 script on an Apple Silicon Mac (the DMG name follows the architecture).
 
-Measured on a 2019-class Intel Mac (macOS 15.8): build SIZE_BUILD_TIME, `zamex Desktop.app` SIZE_APP,
-DMG SIZE_DMG. The app needs macOS SIZE_MINOS or later (set from the bundled Qt, PySide6 6.12).
+Measured on the Intel Mac it was developed on (macOS 15.8, x86_64): `zamex Desktop.app` **382 MB**,
+DMG **115 MB** (LZMA; zlib/UDZO is larger but faster to make). A full build takes about **7 minutes**:
+~3 min PyInstaller, ~0.5 min selftest, ~3 min DMG compression (cargo is a no-op when nothing changed).
+The largest parts are the two GDAL builds (pyogrio ~75 MB and rasterio ~70 MB including data), Qt/PySide6
+(~55 MB), scipy (~35 MB) and the Python runtime with all pure-Python modules (~20 MB).
+The app needs **macOS 15.0** or later (see "How the bundle is laid out").
 
 ## Build on Windows (untested)
 
@@ -164,8 +170,15 @@ zamex-desktop-console.exe --selftest                                           #
 - The macOS app is not notarized (see above); the Windows build is untested and unsigned.
 - x86_64 only from this machine; Apple Silicon Macs run it through Rosetta 2. A universal2 build would need
   universal2 wheels for every package and is not attempted.
-- Minimum macOS SIZE_MINOS, inherited from PySide6 6.12's Qt.
+- Minimum macOS 15.0, inherited from the rasterio and pyproj wheels (`macosx_15_0`); older pinned wheels
+  would lower it.
 - The first start after installing takes longer (matplotlib builds its font cache in `~/.matplotlib`).
+- macOS asks once for permission to access Documents (where projects live), and for Desktop, Downloads or
+  USB drives when data is added from there. The purpose strings for these prompts are in the spec's
+  `info_plist`; without them macOS refuses access silently and the app cannot open its projects.
+- For notarization, PyInstaller warns that scikit-learn's bundled `libomp.dylib` has no SDK version
+  ("will likely cause issues with code-signing and hardened runtime"); check this first if notarization
+  fails. Ad-hoc signing is unaffected.
 - The build bundles whatever `python/zamex` contains at build time (including the current `app/window.py`)
   and the Rust extension already built in the venv; rebuild it (`maturin develop --release`) after changing
   `crates/`. The script does not do this because it would modify files outside `packaging/`.

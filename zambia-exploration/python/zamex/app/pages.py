@@ -31,7 +31,7 @@ from PySide6.QtWidgets import (
 )
 
 from zamex.app import project as proj
-from zamex.app.resources import default_projects_dir, gcs_binary
+from zamex.app.resources import access_hint, default_projects_dir, gcs_binary
 from zamex.app.widgets import ImageView, open_path, run_cli, set_table, table
 
 
@@ -128,9 +128,14 @@ class StartPage(Page):
     def run_demo(self):
         folder = default_projects_dir() / "Demo (synthetic)"
         cfg = folder / "config" / proj.CONFIG_NAME
-        if not cfg.exists():
-            proj.create_demo_project(folder)
-        self.win.set_project(cfg)
+        try:
+            if not cfg.exists():
+                proj.create_demo_project(folder)
+        except OSError as e:
+            QMessageBox.warning(self, "Demo", f"Could not create the demo project in {folder}:\n\n{e}\n\n{access_hint()}")
+            return
+        if not self.win.set_project(cfg):
+            return
         self.win.run("Demo: generate synthetic data and run the pipeline", run_cli, ["demo", "-c", str(cfg)],
                      after=lambda _: self.win.show_page("Prospectivity"))
 
