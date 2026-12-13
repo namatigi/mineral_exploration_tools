@@ -28,10 +28,13 @@ dependencies = [
 gee = ["earthengine-api>=1.0"]
 xgboost = ["xgboost>=2.0"]
 postgis = ["sqlalchemy>=2.0", "geoalchemy2>=0.14", "psycopg2-binary>=2.9"]
+desktop = ["pyside6-essentials>=6.6"]          # zamex Desktop window
+package = ["pyside6-essentials>=6.6", "pyinstaller>=6.0"]   # build the standalone app
 dev = ["pytest>=8", "maturin>=1.7,<2", "pyxform>=2.0"]   # pyxform validates the XLSForm in tests
 
 [project.scripts]
 zamex = "zamex.cli:main"
+zamex-desktop = "zamex.app.main:main"
 
 [tool.maturin]
 manifest-path = "crates/zamex-py/Cargo.toml"

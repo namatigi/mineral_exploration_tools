@@ -1,0 +1,115 @@
+# Builds the zamex Desktop installer for Windows on a real Windows machine
+# (the packaging tools cannot cross-compile from macOS). Every stage must pass:
+# Rust and Python tests on Windows, the frozen app's self-test, the installer
+# build, a silent install + self-test of the *installed* app, and a silent
+# uninstall. The installer is then available under the run's "Artifacts".
+name: Windows installer
+
+on:
+  push:
+    branches: [main, "windows-*"]
+    paths:
+      - "zambia-exploration/**"
+      - ".github/workflows/windows-installer.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-installer-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build, test and package (Windows x64)
+    runs-on: windows-2025
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: zambia-exploration
+    env:
+      PYTHONUTF8: "1"            # the CLI prints non-ASCII (→, ², µ); don't depend on the console code page
+      QT_QPA_PLATFORM: offscreen # no display on the runner
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: zambia-exploration/pyproject.toml
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: zambia-exploration
+
+      - name: Read version
+        id: version
+        run: |
+          $v = (Select-String -Path pyproject.toml -Pattern '^version\s*=\s*"(.+)"').Matches[0].Groups[1].Value
+          "version=$v" >> $env:GITHUB_OUTPUT
+          Write-Host "zamex $v"
+
+      - name: Install zamex (compiles the Rust extension) and the build tools
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev,package]"
+
+      - name: Rust tests
+        run: cargo test --workspace --exclude zamex-py
+
+      - name: Python tests
+        run: python -m pytest -q
+
+      - name: Build the drone ground-control program
+        run: cargo build --release -p zamex-gcs
+
+      - name: Build the app (PyInstaller)
+        run: python -m PyInstaller packaging/zamex_desktop.spec --noconfirm --clean --distpath packaging/dist --workpath packaging/build
+
+      - name: Self-test the built app
+        run: |
+          $exe = Get-ChildItem packaging/dist -Recurse -Filter zamex-desktop.exe | Select-Object -First 1
+          if (-not $exe) { throw "zamex-desktop.exe was not built" }
+          $log = Join-Path $env:TEMP 'zamex-desktop.log'
+          Remove-Item $log -ErrorAction SilentlyContinue
+          $p = Start-Process $exe.FullName -ArgumentList '--selftest' -Wait -PassThru -NoNewWindow
+          Get-Content $log -ErrorAction SilentlyContinue
+          if ($p.ExitCode -ne 0) { throw "self-test failed (exit $($p.ExitCode))" }
+          if (-not (Select-String -Path $log -Pattern 'SELFTEST OK' -Quiet)) { throw "no SELFTEST OK in the log" }
+
+      - name: Build the installer (Inno Setup)
+        run: |
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=${{ steps.version.outputs.version }}" packaging\windows\zamex.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed ($LASTEXITCODE)" }
+          Get-ChildItem packaging/dist -Filter '*setup.exe' | ForEach-Object { "{0}  {1:N1} MB" -f $_.Name, ($_.Length / 1MB) }
+
+      - name: Install silently, self-test the installed app, uninstall
+        run: |
+          $setup = Get-ChildItem packaging/dist -Filter '*setup.exe' | Select-Object -First 1
+          $dir = Join-Path $env:RUNNER_TEMP 'zamex-install'
+          $p = Start-Process $setup.FullName -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=$dir" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "installer failed (exit $($p.ExitCode))" }
+          $exe = Join-Path $dir 'zamex-desktop.exe'
+          if (-not (Test-Path $exe)) { throw "installed app not found at $exe" }
+          $log = Join-Path $env:TEMP 'zamex-desktop.log'
+          Remove-Item $log -ErrorAction SilentlyContinue
+          $p = Start-Process $exe -ArgumentList '--selftest' -Wait -PassThru -NoNewWindow
+          Get-Content $log -ErrorAction SilentlyContinue
+          if ($p.ExitCode -ne 0) { throw "installed app self-test failed (exit $($p.ExitCode))" }
+          $p = Start-Process (Join-Path $dir 'unins000.exe') -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "uninstaller failed (exit $($p.ExitCode))" }
+          Start-Sleep -Seconds 3
+          if (Test-Path $exe) { throw "uninstall left the app behind" }
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: zamex-Desktop-${{ steps.version.outputs.version }}-windows-installer
+          path: zambia-exploration/packaging/dist/*setup.exe
+          if-no-files-found: error
+          retention-days: 30

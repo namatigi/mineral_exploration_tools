@@ -1,0 +1,579 @@
+"""The pages of zamex Desktop. Each page explains its step, offers buttons
+that run the same code as the `zamex` command line, and shows the results
+read back from the project's output files."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from pathlib import Path
+
+import pandas as pd
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QFont, QGuiApplication
+from PySide6.QtWidgets import (
+    QComboBox,
+    QDoubleSpinBox,
+    QFileDialog,
+    QFormLayout,
+    QGroupBox,
+    QHBoxLayout,
+    QInputDialog,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QMessageBox,
+    QPushButton,
+    QSpinBox,
+    QSplitter,
+    QVBoxLayout,
+    QWidget,
+)
+
+from zamex.app import project as proj
+from zamex.app.resources import default_projects_dir, gcs_binary
+from zamex.app.widgets import ImageView, open_path, run_cli, set_table, table
+
+
+def _read_csv(path) -> pd.DataFrame | None:
+    return pd.read_csv(path) if path and Path(path).exists() else None
+
+
+def _read_layer(path, layer, columns=None) -> pd.DataFrame | None:
+    if not Path(path).exists():
+        return None
+    import geopandas as gpd
+
+    df = pd.DataFrame(gpd.read_file(path, layer=layer).drop(columns="geometry"))
+    return df[[c for c in columns if c in df.columns]] if columns else df
+
+
+class Page(QWidget):
+    title = ""
+    intro = ""
+
+    def __init__(self, win):
+        super().__init__()
+        self.win = win
+        self.layout_ = QVBoxLayout(self)
+        head = QLabel(self.title)
+        f = QFont()
+        f.setPointSize(18)
+        f.setBold(True)
+        head.setFont(f)
+        self.layout_.addWidget(head)
+        if self.intro:
+            intro = QLabel(self.intro)
+            intro.setWordWrap(True)
+            intro.setStyleSheet("color: #444;")
+            self.layout_.addWidget(intro)
+        self.actions = QHBoxLayout()
+        self.layout_.addLayout(self.actions)
+
+    def add_action(self, text: str, slot, needs_project: bool = True, tip: str = "") -> QPushButton:
+        b = self.win.button(text, slot, needs_project)
+        if tip:
+            b.setToolTip(tip)
+        self.actions.addWidget(b)
+        return b
+
+    def finish_actions(self):
+        self.actions.addStretch(1)
+
+    def cfg(self):
+        return self.win.config()
+
+    def refresh(self):
+        pass
+
+
+# ---------------------------------------------------------------------------------------------
+class StartPage(Page):
+    title = "zamex Desktop"
+    intro = ("Mineral exploration for Zambia: learn from geological, geophysical and satellite data, find targets, "
+             "plan drone surveys and soil sampling, and bring field and laboratory results back into the model. "
+             "Start with the demo (synthetic data) to see every step, or create a project for your own data.")
+
+    def __init__(self, win):
+        super().__init__(win)
+        self.add_action("Run the demo", self.run_demo, needs_project=False,
+                        tip="Creates a synthetic Copperbelt-style project and runs the whole stage-1 pipeline (2–3 min)")
+        self.add_action("New project…", win.new_project, needs_project=False)
+        self.add_action("Open project…", win.open_project, needs_project=False)
+        self.finish_actions()
+
+        steps = QLabel(
+            "<b>How it works</b><ol>"
+            "<li><b>Project &amp; data</b>: set the study area and add your maps, geophysics grids and occurrence list.</li>"
+            "<li><b>Prospectivity</b>: load the data, build features and train the model; see the map and ranked targets.</li>"
+            "<li><b>Drone survey</b>: flight plans over the best targets, checked for safety.</li>"
+            "<li><b>Field sampling</b>: soil-sampling plan, phone forms (ODK/Kobo, QField) and an offline basemap; "
+            "import what the crews collect.</li>"
+            "<li><b>Geochemistry</b>: import portable-XRF and lab results, calibrate, check QA/QC and map soil "
+            "anomalies, which then improve the model.</li></ol>")
+        steps.setWordWrap(True)
+        steps.setTextFormat(Qt.TextFormat.RichText)
+        self.layout_.addWidget(steps)
+
+        box = QGroupBox("Recent projects (double-click to open)")
+        bl = QVBoxLayout(box)
+        self.recent = QListWidget()
+        self.recent.itemDoubleClicked.connect(lambda item: win.set_project(Path(item.text())))
+        bl.addWidget(self.recent)
+        self.layout_.addWidget(box, 1)
+        self.components = QLabel()
+        self.components.setStyleSheet("color: #555;")
+        self.layout_.addWidget(self.components)
+
+    def run_demo(self):
+        folder = default_projects_dir() / "Demo (synthetic)"
+        cfg = folder / "config" / proj.CONFIG_NAME
+        if not cfg.exists():
+            proj.create_demo_project(folder)
+        self.win.set_project(cfg)
+        self.win.run("Demo: generate synthetic data and run the pipeline", run_cli, ["demo", "-c", str(cfg)],
+                     after=lambda _: self.win.show_page("Prospectivity"))
+
+    def refresh(self):
+        self.recent.clear()
+        for p in self.win.recent_projects():
+            self.recent.addItem(str(p))
+        gcs = gcs_binary()
+        self.components.setText(
+            f"Drone ground control (zamex-gcs): {'available' if gcs else 'not found'}   ·   "
+            f"Projects folder: {default_projects_dir()}")
+
+
+# ---------------------------------------------------------------------------------------------
+class ProjectPage(Page):
+    title = "Project & data"
+    intro = ("The study area and the data the model learns from. Add files with 'Add data file…': they are copied "
+             "into the project. Typical sources: GSD Digital Store maps and occurrence records, the national airborne "
+             "survey grids, and Sentinel-2 indices.")
+    COMMODITIES = ["Cu", "Co", "Au", "Mn", "Ni", "Zn", "Pb", "Li", "U"]
+    CRSS = ["EPSG:32735 (UTM 35S, central/eastern Zambia)", "EPSG:32734 (UTM 34S, western Zambia)",
+            "EPSG:32736 (UTM 36S, far east)"]
+
+    def __init__(self, win):
+        super().__init__(win)
+        self.add_action("Save area settings", self.save)
+        self.add_action("Add data file…", self.add_data)
+        self.add_action("Edit configuration file…", self.edit_config, tip="Advanced: all settings, as YAML")
+        self.add_action("Open project folder", lambda: open_path(self.win.project_root()))
+        self.finish_actions()
+
+        split = QSplitter(Qt.Orientation.Horizontal)
+        area = QGroupBox("Study area")
+        form = QFormLayout(area)
+        self.name = QLineEdit()
+        self.commodity = QComboBox()
+        self.commodity.addItems(self.COMMODITIES)
+        self.crs = QComboBox()
+        self.crs.setEditable(True)
+        self.crs.addItems(self.CRSS)
+        form.addRow("Project name", self.name)
+        form.addRow("Commodity", self.commodity)
+        form.addRow("Coordinate system", self.crs)
+        self.bbox = []
+        for label, lo, hi in (("West (longitude)", 21.0, 34.5), ("South (latitude)", -18.5, -8.0),
+                              ("East (longitude)", 21.0, 34.5), ("North (latitude)", -18.5, -8.0)):
+            sb = QDoubleSpinBox()
+            sb.setRange(lo, hi)
+            sb.setDecimals(4)
+            sb.setSingleStep(0.05)
+            self.bbox.append(sb)
+            form.addRow(label, sb)
+        self.resolution = QSpinBox()
+        self.resolution.setRange(10, 5000)
+        self.resolution.setSuffix(" m")
+        form.addRow("Grid cell size", self.resolution)
+        split.addWidget(area)
+
+        right = QWidget()
+        rl = QVBoxLayout(right)
+        rl.setContentsMargins(0, 0, 0, 0)
+        rl.addWidget(QLabel("<b>Data layers</b>"))
+        self.layers = table()
+        rl.addWidget(self.layers, 2)
+        rl.addWidget(QLabel("<b>Data hub</b> (what has been loaded, and where it came from)"))
+        self.catalog = table()
+        rl.addWidget(self.catalog, 1)
+        split.addWidget(right)
+        split.setSizes([360, 800])
+        self.layout_.addWidget(split, 1)
+
+    def refresh(self):
+        cfg = self.cfg()
+        if cfg is None:
+            return
+        raw = proj.read_config(self.win.cfg_path)
+        self.name.setText(raw.get("project", {}).get("description") or cfg.name)
+        self.commodity.setCurrentText(cfg.model.commodity)
+        match = [c for c in self.CRSS if c.startswith(cfg.crs)]
+        self.crs.setCurrentText(match[0] if match else cfg.crs)
+        for sb, v in zip(self.bbox, cfg.bbox_wgs84):
+            sb.setValue(v)
+        self.resolution.setValue(int(cfg.resolution_m))
+        set_table(self.layers, pd.DataFrame(proj.layer_rows(self.win.cfg_path)))
+        cat = _read_csv(cfg.path("catalog"))
+        set_table(self.catalog, cat[["name", "kind", "summary", "source", "ingested_utc"]] if cat is not None else None)
+
+    def save(self):
+        raw = proj.read_config(self.win.cfg_path)
+        raw.setdefault("project", {})["description"] = self.name.text().strip() or raw.get("project", {}).get("name", "")
+        raw.setdefault("area", {})
+        raw["area"]["crs"] = self.crs.currentText().split()[0]
+        raw["area"]["bbox_wgs84"] = [sb.value() for sb in self.bbox]
+        raw["area"]["resolution_m"] = float(self.resolution.value())
+        raw.setdefault("model", {})["commodity"] = self.commodity.currentText()
+        try:
+            proj.write_config(self.win.cfg_path, raw)
+        except Exception as e:  # noqa: BLE001
+            QMessageBox.warning(self, "Not saved", str(e))
+            return
+        self.win.log("Area settings saved.\n")
+        self.win.refresh_all()
+
+    def add_data(self):
+        kinds = list(proj.DATA_KINDS)
+        kind, ok = QInputDialog.getItem(self, "Add data", "What kind of data is it?", kinds, 0, False)
+        if not ok:
+            return
+        filters = "Grids (*.tif *.tiff *.img *.asc *.ers *.grd);;All files (*)" \
+            if proj.DATA_KINDS[kind][0] == "raster" else \
+            "Vector data (*.gpkg *.shp *.geojson *.csv *.kml);;All files (*)"
+        path, _ = QFileDialog.getOpenFileName(self, "Choose the file", str(Path.home()), filters)
+        if not path:
+            return
+        path = Path(path)
+        layer = field = lon = lat = name = None
+        try:
+            layers = proj.layers_of(path)
+            if len(layers) > 1:
+                layer, ok = QInputDialog.getItem(self, "Layer", "Which layer in the file?", layers, 0, False)
+                if not ok:
+                    return
+            kind_key = proj.DATA_KINDS[kind][0]
+            if kind_key in ("lithology", "occurrences"):
+                cols = proj.columns_of(path, layer)
+                question = "Which column holds the map-unit name?" if kind_key == "lithology" \
+                    else "Which column lists the commodity (e.g. 'Cu-Co')?"
+                field, ok = QInputDialog.getItem(self, "Column", question, cols, 0, False)
+                if not ok:
+                    return
+                if kind_key == "occurrences" and path.suffix.lower() == ".csv":
+                    guess = lambda keys: next((i for i, c in enumerate(cols) if c.lower() in keys), 0)  # noqa: E731
+                    lon, ok1 = QInputDialog.getItem(self, "Longitude", "Longitude column:", cols,
+                                                    guess({"lon", "long", "longitude", "x"}), False)
+                    lat, ok2 = QInputDialog.getItem(self, "Latitude", "Latitude column:", cols,
+                                                    guess({"lat", "latitude", "y"}), False)
+                    if not (ok1 and ok2):
+                        return
+            if kind_key == "raster" and proj.DATA_KINDS[kind][2] is None:
+                name, ok = QInputDialog.getText(self, "Layer name", "Short name for this grid:", text=proj.slug(path.stem))
+                if not ok:
+                    return
+            used = proj.add_data_file(self.win.cfg_path, path, kind, name=name, layer=layer, field=field,
+                                      lon_col=lon, lat_col=lat)
+        except Exception as e:  # noqa: BLE001
+            QMessageBox.warning(self, "Could not add the file", str(e))
+            return
+        self.win.log(f"Added {path.name} as '{used}'. Run 'Load data' on the Prospectivity page to use it.\n")
+        self.refresh()
+
+    def edit_config(self):
+        from zamex.app.window import ConfigEditor
+
+        if ConfigEditor(self.win.cfg_path, self).exec():
+            self.win.refresh_all()
+
+
+# ---------------------------------------------------------------------------------------------
+class ProspectivityPage(Page):
+    title = "Prospectivity"
+    intro = ("Load the data into the hub, build the model inputs, and train the model. Known occurrences teach it "
+             "what mineralised ground looks like; it scores every cell and outlines the best areas as targets. "
+             "Spatial cross-validation checks it on areas it was not trained on.")
+
+    def __init__(self, win):
+        super().__init__(win)
+        self.add_action("1 · Load data", lambda: self._cli("Load data into the hub", "ingest"))
+        self.add_action("2 · Build features", lambda: self._cli("Build features", "features"))
+        self.add_action("3 · Train model", lambda: self._cli("Train the model", "train"))
+        self.add_action("Run all steps", lambda: self._cli("Load, build and train", "run"),
+                        tip="Also writes drone survey plans for the top targets")
+        self.finish_actions()
+        split = QSplitter(Qt.Orientation.Horizontal)
+        left = QWidget()
+        ll = QVBoxLayout(left)
+        ll.setContentsMargins(0, 0, 0, 0)
+        self.metrics = QLabel("No model yet.")
+        self.metrics.setWordWrap(True)
+        self.metrics.setTextFormat(Qt.TextFormat.RichText)
+        self.metrics.setAlignment(Qt.AlignmentFlag.AlignTop)
+        ll.addWidget(self.metrics)
+        ll.addWidget(QLabel("<b>Targets</b> (ranked; 'new target' = no known occurrence inside)"))
+        self.targets = table()
+        ll.addWidget(self.targets, 1)
+        split.addWidget(left)
+        self.map = ImageView("The prospectivity map appears here after training.")
+        split.addWidget(self.map)
+        split.setSizes([480, 700])
+        self.layout_.addWidget(split, 1)
+
+    def _cli(self, label, cmd):
+        self.win.run(label, run_cli, [cmd, "-c", str(self.win.cfg_path)])
+
+    def refresh(self):
+        cfg = self.cfg()
+        if cfg is None:
+            return
+        out = cfg.path("outputs")
+        rep = out / "model_report.json"
+        if rep.exists():
+            r = json.loads(rep.read_text())
+            cv = r["cross_validation"]
+            cap = cv["capture_of_held_out_positives"]
+            pct = lambda v: "–" if v is None else f"{v:.0%}"  # noqa: E731
+            self.metrics.setText(
+                f"<b>{r['commodity']} model</b> over {r['cells_modelled']:,} cells "
+                f"({r['occurrences']} known occurrences)<br>"
+                f"Spatial cross-validation AUC: <b>{cv['mean_auc']:.2f}</b> (0.5 = random, 1 = perfect)<br>"
+                f"Held-out occurrences in the top 5 / 10 / 20 % of the area: "
+                f"<b>{pct(cap['top_5pct'])} / {pct(cap['top_10pct'])} / {pct(cap['top_20pct'])}</b> "
+                f"(random: 5 / 10 / 20 %)<br>"
+                f"Most useful inputs: {', '.join(r['top_features'][:4])}<br>"
+                f"Targets: <b>{r['targets']['count']}</b>, of which {r['targets']['new']} new")
+        else:
+            self.metrics.setText("No model yet: run the steps above.")
+        set_table(self.targets, _read_layer(out / "targets.gpkg", "targets",
+                                            ["target_id", "status", "area_km2", "mean_score", "known_occurrences"]))
+        self.map.set_image(out / "prospectivity.png")
+
+
+# ---------------------------------------------------------------------------------------------
+class DronePage(Page):
+    title = "Drone survey"
+    intro = ("Survey flight plans (lawnmower lines) over the best targets, split into battery-sized flights, with a "
+             "geofence per target. 'Check flight plans' runs the same safety checks as the ground-control program. "
+             "Flying itself is a deliberate step in a terminal with zamex-gcs (you type FLY to confirm).")
+
+    def __init__(self, win):
+        super().__init__(win)
+        self.home = QLineEdit()
+        self.home.setPlaceholderText("launch point LON,LAT (optional; default: each target's centre)")
+        self.home.setMinimumWidth(330)
+        self.actions.addWidget(self.home)
+        self.add_action("Plan drone surveys", self.plan)
+        self.add_action("Check flight plans of selected target", self.check)
+        self.add_action("Open flight-plans folder", lambda: open_path(self.cfg().path("missions")))
+        self.finish_actions()
+        self.missions = table()
+        self.missions.selectionModel().selectionChanged.connect(lambda *_: self._update_command())
+        self.layout_.addWidget(self.missions, 1)
+        box = QGroupBox("Flying a plan (in a terminal, with the RC transmitter in hand)")
+        bl = QHBoxLayout(box)
+        self.command = QLineEdit()
+        self.command.setReadOnly(True)
+        bl.addWidget(self.command, 1)
+        copy = QPushButton("Copy command")
+        copy.clicked.connect(lambda: QGuiApplication.clipboard().setText(self.command.text()))
+        bl.addWidget(copy)
+        self.layout_.addWidget(box)
+
+    def plan(self):
+        args = ["plan-missions", "-c", str(self.win.cfg_path)]
+        if self.home.text().strip():
+            args += ["--home", self.home.text().strip()]
+        self.win.run("Plan drone surveys", run_cli, args)
+
+    def _selected(self):
+        rows = self.missions.selectionModel().selectedRows()
+        df = self.missions.model().frame()
+        if not len(df):
+            return None
+        return df.iloc[rows[0].row() if rows else 0]
+
+    def _update_command(self):
+        row = self._selected()
+        gcs = gcs_binary()
+        if row is None:
+            self.command.setText("")
+            return
+        missions = self.cfg().path("missions")
+        plan = missions / f"{row['target_id']}_sortie01.waypoints"
+        fence = missions / str(row.get("fence_file", f"{row['target_id']}_fence.csv"))
+        import os
+
+        port = "serial:COM3:57600" if os.name == "nt" else "serial:/dev/ttyUSB0:57600"  # the telemetry radio
+        self.command.setText(f'"{gcs or "zamex-gcs"}" fly --connect {port} '
+                             f'--plan "{plan}" --fence "{fence}"')
+
+    def check(self):
+        row = self._selected()
+        gcs = gcs_binary()
+        if row is None or gcs is None:
+            QMessageBox.information(self, "Check flight plans",
+                                    "Plan drone surveys first." if row is None else "zamex-gcs was not found.")
+            return
+        cfg = self.cfg()
+        missions = cfg.path("missions")
+        fence = missions / str(row.get("fence_file", f"{row['target_id']}_fence.csv"))
+        plans = sorted(missions.glob(f"{row['target_id']}_sortie*.waypoints"))
+
+        def job():
+            bad = 0
+            for p in plans:
+                r = subprocess.run([str(gcs), "check", "--plan", str(p), "--fence", str(fence),
+                                    "--max-range", str(cfg.survey.max_range_m),
+                                    "--max-flight", str(cfg.survey.max_sortie_m)], capture_output=True, text=True)
+                print(r.stdout.strip())
+                bad += r.returncode != 0
+            print(f"\n{len(plans) - bad} of {len(plans)} flight plans passed.")
+            return bad
+
+        self.win.run(f"Check flight plans of {row['target_id']}", job)
+
+    def refresh(self):
+        cfg = self.cfg()
+        if cfg is None:
+            return
+        df = _read_csv(cfg.path("missions") / "mission_summary.csv")
+        if df is not None:
+            df = df[[c for c in ("target_id", "status", "area_km2", "n_lines", "line_km", "sorties", "flight_minutes",
+                                 "max_range_m", "within_line_of_sight", "fence_file") if c in df.columns]]
+        set_table(self.missions, df)
+        self._update_command()
+
+
+# ---------------------------------------------------------------------------------------------
+class FieldPage(Page):
+    title = "Field sampling"
+    intro = ("Soil-sampling plan over the targets: sample sites, check-digit sample IDs, duplicates and QC inserts. "
+             "Crews use the phone form (ODK Collect / KoboToolbox) or the QField project, which works offline with the "
+             "satellite and road basemap. Import their records here: every record is checked and problems are listed.")
+
+    def __init__(self, win):
+        super().__init__(win)
+        self.add_action("Plan soil sampling", lambda: self.win.run(
+            "Plan soil sampling", run_cli, ["field-plan", "-c", str(self.win.cfg_path)]))
+        self.add_action("Download offline basemap", self.basemap, tip="Needs internet: Sentinel-2 image + OpenStreetMap roads")
+        self.add_action("Open QField folder", lambda: open_path(self.cfg().path("field") / "plan" / "qfield"))
+        self.add_action("Open phone form (XLSForm)", lambda: open_path(self.cfg().path("field") / "plan" / "zamex_soil_form.xlsx"))
+        self.add_action("Import field records…", self.import_records)
+        self.demo_btn = self.add_action("Run field-season demo", lambda: self.win.run(
+            "Field-season demo (synthetic)", run_cli, ["demo-field", "-c", str(self.win.cfg_path)]),
+            tip="Synthetic: plan, simulated crews, pXRF and lab, QA/QC, anomalies, retraining")
+        self.finish_actions()
+        split = QSplitter(Qt.Orientation.Vertical)
+        top = QWidget()
+        tl = QVBoxLayout(top)
+        tl.setContentsMargins(0, 0, 0, 0)
+        tl.addWidget(QLabel("<b>Sampling plan</b>"))
+        self.plan = table()
+        tl.addWidget(self.plan)
+        split.addWidget(top)
+        bottom = QWidget()
+        bl = QVBoxLayout(bottom)
+        bl.setContentsMargins(0, 0, 0, 0)
+        self.issues_label = QLabel("<b>Field-record problems</b> (latest import)")
+        bl.addWidget(self.issues_label)
+        self.issues = table()
+        bl.addWidget(self.issues)
+        split.addWidget(bottom)
+        self.layout_.addWidget(split, 1)
+
+    def basemap(self):
+        if QMessageBox.question(self, "Offline basemap",
+                                "Download a Sentinel-2 satellite image and OpenStreetMap roads, rivers and places for "
+                                "the plan area (about 10 MB, needs internet)? The study-area rectangle is sent to the "
+                                "Copernicus catalogue and the OpenStreetMap Overpass service.") \
+                == QMessageBox.StandardButton.Yes:
+            self.win.run("Download offline basemap", run_cli, ["field-basemap", "-c", str(self.win.cfg_path)])
+
+    def import_records(self):
+        paths, _ = QFileDialog.getOpenFileNames(self, "Field records (Kobo/ODK export or QField samples.gpkg)",
+                                                str(Path.home()), "Field records (*.csv *.xlsx *.gpkg);;All files (*)")
+        if paths:
+            self.win.run("Import field records", run_cli, ["field-ingest", "-c", str(self.win.cfg_path), "--input", *paths])
+
+    def refresh(self):
+        cfg = self.cfg()
+        if cfg is None:
+            return
+        self.demo_btn.setVisible("truth" in cfg.paths)
+        planned = _read_csv(cfg.path("field") / "plan" / "planned_samples.csv")
+        if planned is not None:
+            planned = (planned.groupby("target_id")["qc_type"].value_counts().unstack(fill_value=0).reset_index())
+        set_table(self.plan, planned)
+        issues = sorted((cfg.path("field") / "qa").glob("*_issues.csv"), key=lambda p: p.stat().st_mtime)
+        set_table(self.issues, _read_csv(issues[-1]) if issues else None)
+        if issues:
+            self.issues_label.setText(f"<b>Field-record problems</b> in {issues[-1].name.replace('_issues.csv', '')}")
+
+
+# ---------------------------------------------------------------------------------------------
+class GeochemPage(Page):
+    title = "Geochemistry"
+    intro = ("Import portable-XRF exports and laboratory assay sheets, calibrate the pXRF against the lab, check the "
+             "certified reference materials, blanks and duplicates, and map soil anomalies. Anomalies can be added to "
+             "the model as extra training examples (Edit configuration: model → extra_positive_layers: [soil_anomalies]).")
+
+    def __init__(self, win):
+        super().__init__(win)
+        self.add_action("Import pXRF files…", lambda: self._import("pxrf-ingest", "pXRF exports"))
+        self.add_action("Import lab assays…", lambda: self._import("lab-ingest", "Lab assay sheets"))
+        self.add_action("Calibrate pXRF", lambda: self.win.run(
+            "Calibrate pXRF against the lab", run_cli, ["pxrf-calibrate", "-c", str(self.win.cfg_path)]))
+        self.add_action("Run QA/QC…", self.qaqc)
+        self.add_action("Find soil anomalies", lambda: self.win.run(
+            "Find soil anomalies", run_cli, ["soil-anomalies", "-c", str(self.win.cfg_path)]))
+        self.add_action("Open QA/QC report", lambda: open_path(self.cfg().path("field") / "qa" / "qaqc_report.xlsx"))
+        self.finish_actions()
+        split = QSplitter(Qt.Orientation.Horizontal)
+        self.summary = QLabel("No geochemistry yet.")
+        self.summary.setWordWrap(True)
+        self.summary.setTextFormat(Qt.TextFormat.RichText)
+        self.summary.setAlignment(Qt.AlignmentFlag.AlignTop)
+        split.addWidget(self.summary)
+        self.map = ImageView("The soil anomaly map appears here.")
+        split.addWidget(self.map)
+        split.setSizes([420, 760])
+        self.layout_.addWidget(split, 1)
+
+    def _import(self, cmd, what):
+        paths, _ = QFileDialog.getOpenFileNames(self, what, str(Path.home()),
+                                                "Spreadsheets (*.csv *.xlsx *.txt *.tsv);;All files (*)")
+        if paths:
+            self.win.run(f"Import {what}", run_cli, [cmd, "-c", str(self.win.cfg_path), "--input", *paths])
+
+    def qaqc(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Certified reference values (CSV: crm, element, value, unit)",
+                                              str(self.win.project_root()), "CSV (*.csv)")
+        if path:
+            self.win.run("QA/QC", run_cli, ["qaqc", "-c", str(self.win.cfg_path), "--crm-values", path])
+
+    def refresh(self):
+        cfg = self.cfg()
+        if cfg is None:
+            return
+        qa = cfg.path("field") / "qa"
+        parts = []
+        cal = qa / "pxrf_calibration.json"
+        if cal.exists():
+            from zamex.field.geochem import load_calibration
+
+            data = load_calibration(cal)
+            parts.append("<b>pXRF calibration</b> (log10 lab = a + b × log10 pXRF)<br>" + "<br>".join(
+                f"{el}: b = {c['slope']:.3f}, a = {c['intercept']:.3f}, R² = {c['r2']:.3f}, n = {c['n']}"
+                for el, c in data.items() if isinstance(c, dict) and "slope" in c))
+        tables = cfg.path("hub").parent / "tables"
+        for name, label in (("pxrf_samples", "pXRF samples"), ("lab_assays", "lab-assayed samples")):
+            if (tables / f"{name}.csv").exists():
+                parts.append(f"{len(pd.read_csv(tables / f'{name}.csv')):,} {label} in the hub")
+        if (qa / "qaqc_report.xlsx").exists():
+            parts.append("QA/QC report: see 'Open QA/QC report'")
+        self.summary.setText("<br><br>".join(parts) if parts else "No geochemistry yet: import pXRF or lab results.")
+        maps = sorted((cfg.path("field") / "maps").glob("soil_*_log10.png"), key=lambda p: p.stat().st_mtime) \
+            if (cfg.path("field") / "maps").exists() else []
+        self.map.set_image(maps[-1] if maps else None)

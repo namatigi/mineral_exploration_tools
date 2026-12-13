@@ -1,0 +1,113 @@
+# Pilot area configuration for REAL data.
+# Put the files at the paths below (or change the paths), then run:
+#   zamex ingest && zamex features && zamex train && zamex plan-missions
+# See README "Getting the data" for where each layer comes from.
+root: ..
+
+project:
+  name: copperbelt_pilot
+  description: Chingola–Chililabombwe pilot area, Zambian Copperbelt
+
+area:
+  crs: EPSG:32735                         # WGS 84 / UTM zone 35S
+  bbox_wgs84: [27.60, -12.70, 28.00, -12.30]
+  resolution_m: 100
+
+# hub:
+#   postgis_url: postgresql://user@localhost:5432/zamex   # optional; default is a GeoPackage
+
+layers:
+  rasters:
+    - name: mag_tmi
+      path: data/raw/geophysics/mag_tmi.tif
+      derivatives: [hgm, tilt]
+      source: GSD national high-resolution airborne survey (magnetics)
+      licence: check GSD data licence terms
+    - name: k_pct
+      path: data/raw/geophysics/k_pct.tif
+      source: GSD national airborne survey (radiometrics, potassium)
+      licence: check GSD data licence terms
+    - name: gravity_bouguer
+      path: data/raw/geophysics/gravity_bouguer.tif
+      source: GSD national airborne survey (gravity)
+      licence: check GSD data licence terms
+    - name: clay_hydroxyl
+      path: data/raw/satellite/clay_hydroxyl.tif   # from `zamex s2-indices`
+      source: Sentinel-2 L2A dry-season median (Copernicus)
+      licence: Copernicus open licence
+    - name: iron_oxide
+      path: data/raw/satellite/iron_oxide.tif
+      source: Sentinel-2 L2A dry-season median (Copernicus)
+      licence: Copernicus open licence
+    - name: ndvi
+      path: data/raw/satellite/ndvi.tif
+      source: Sentinel-2 L2A dry-season median (Copernicus)
+      licence: Copernicus open licence
+  lithology:
+    path: data/raw/geology/gsd_geology.gpkg
+    layer: lithology
+    field: UNIT                  # the column holding the map unit name
+    # crs: EPSG:20935            # uncomment if the file has no CRS (Arc 1950 / UTM 35S)
+    source: GSD geological map (Digital Store)
+    licence: check GSD data licence terms
+  faults:
+    path: data/raw/geology/gsd_geology.gpkg
+    layer: faults
+    source: GSD geological map (Digital Store)
+  occurrences:
+    path: data/raw/occurrences/occurrences.csv
+    lon_col: lon
+    lat_col: lat
+    crs: EPSG:4326
+    field: commodity             # free text such as "Cu-Co" or "Copper, cobalt" is fine
+    source: GSD mineral occurrence records, legacy exploration reports
+
+satellite:
+  gee_project: your-gcp-project  # your Google Cloud project id with Earth Engine enabled
+  start_date: "2025-05-01"       # dry season: less cloud and less green cover
+  end_date: "2025-09-30"
+  max_cloud_pct: 10
+  export_scale_m: 20
+  drive_folder: zamex
+
+model:
+  commodity: Cu
+  algorithm: random_forest       # or xgboost
+  n_bags: 25
+  n_estimators: 300
+  unlabeled_ratio: 5
+  positive_buffer_m: 300
+  block_size_m: 5000
+  n_folds: 5
+  target_top_pct: 3
+  min_target_cells: 4
+  random_state: 42
+
+field:                         # stage 2: soil sampling over targets
+  line_spacing_m: 100            # sample lines across strike
+  station_spacing_m: 25          # sites along each line
+  heading_deg: 45
+  stagger: false
+  target_margin_m: 100
+  max_targets: 5
+  background_samples: 20         # controls in low-prospectivity ground
+  sample_prefix: ZS
+  first_sample_number: 1         # continue numbering from the last campaign
+  duplicate_every: 20            # field duplicate frequency (5 %)
+  crm_every: 25                  # CRM insert frequency (4 %)
+  blank_every: 50                # blank insert frequency (2 %)
+  crm_names: [CRM-A]             # your certified reference materials, e.g. OREAS codes
+  gps_accuracy_max_m: 10
+  location_tolerance_m: 30
+  anomaly_mad_k: 2.0             # anomaly = median + 2 x robust spread (log10)
+
+survey:
+  line_spacing_m: 50             # drone magnetics: 25–50 m; multispectral: set by image overlap
+  heading_deg: 45                # roughly perpendicular to the NW–SE Lufilian strike
+  overshoot_m: 100
+  altitude_agl_m: 40
+  speed_mps: 8
+  max_sortie_m: 10000            # usable distance per battery after reserve
+  target_margin_m: 100
+  max_targets: 5
+  max_altitude_m: 120            # ceiling reported for ZCAA Part 18; confirm with ZCAA

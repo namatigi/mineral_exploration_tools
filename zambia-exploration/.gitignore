@@ -8,3 +8,6 @@ __pycache__/
 data/
 # ArduPilot SITL source and build (large, fetched by the README steps)
 third_party/
+# PyInstaller build output (rebuilt by packaging/build_macos.sh or the Windows workflow)
+packaging/build/
+packaging/dist/
