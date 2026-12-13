@@ -2,6 +2,7 @@
 
 import json
 import os
+import time
 
 import geopandas as gpd
 import numpy as np
@@ -46,7 +47,7 @@ def test_new_project_and_add_data(tmp_path):
         proj.add_data_file(cfg, src / "occ.csv", "Mineral occurrences (points or CSV)", field="commodity")
 
 
-def test_window_runs_the_demo_and_shows_results(tmp_path):
+def test_window_runs_the_demo_and_shows_results(tmp_path, monkeypatch):
     from PySide6.QtWidgets import QApplication
 
     from zamex.app.widgets import run_cli
@@ -88,7 +89,92 @@ def test_window_runs_the_demo_and_shows_results(tmp_path):
 
     assert next_step(st) == ("Drone data", "import the flight logs after flying")
     assert win.pages["Start"].next_button.text() == "Open Drone data"
+    _check_the_map(win, cfg, monkeypatch)
     assert win.save_screenshots(tmp_path / "shots") == 0 and len(list((tmp_path / "shots").glob("*.png"))) == 7
+
+
+def _check_the_map(win, cfg, monkeypatch):
+    """The Prospectivity page's interactive map, on the demo's trained model."""
+    from PySide6.QtCore import QPointF
+
+    from zamex.app import pages
+
+    pros, c = win.pages["Prospectivity"], Config.load(cfg)
+    m = pros.mapview
+    assert m.data is not None and len(m.target_items) == pros.targets.model().rowCount() >= 3
+    assert {"targets", "occurrences", "faults"} <= set(m.groups)
+    ids = sorted(m.target_items)
+    p = m.data["targets"].set_index("target_id").geometry[ids[0]].representative_point()
+    assert m.target_at(QPointF(p.x, -p.y)) == ids[0], "a click inside a target finds it"
+    assert m.value_at(p.x, p.y) is not None and " · score " in m.readout(p.x, p.y)
+    pros.layer_boxes["targets"].setChecked(False)
+    assert not m.groups["targets"].isVisible() and m.target_at(QPointF(p.x, -p.y)) == ""
+    pros.layer_boxes["targets"].setChecked(True)
+    pros.band_group.button(1).click()
+    assert m.band == "uncertainty" and m.range[1] > m.range[0]
+    pros.band_group.button(0).click()
+
+    pros._select(ids[0])  # as a click on the map does
+    assert not pros.popup.isHidden() and pros.pop_title.text() == ids[0]
+    row = pros.targets.selectionModel().selectedRows()[0].row()
+    assert pros.targets.model().frame()["target_id"].iloc[row] == ids[0], "the table follows the map"
+    before = m.transform().m11()
+    m.zoom_to_target(ids[0])
+    assert m.transform().m11() > before
+
+    missions = c.path("missions") / "mission_summary.csv"
+    planned = pd.read_csv(missions)["target_id"].tolist()
+    other = next(t for t in ids if t not in planned)
+    pros.plan_drone_for(other)
+    win.wait()
+    assert set(pd.read_csv(missions)["target_id"]) == set(planned) | {other}, "earlier flight plans are kept"
+
+    soil = c.path("field") / "plan" / "planned_samples.csv"
+    assert not soil.exists()
+    pros.plan_soil_for(ids[0])  # no plan yet: planned straight away
+    win.wait()
+    first = pd.read_csv(soil)["sample_id"].tolist()
+    assert ids[0] in set(pd.read_csv(soil)["target_id"])
+
+    class Ask:  # the "re-plan and renumber?" question, answered without a modal dialog
+        Icon = type("Icon", (), {"Warning": 0})
+        StandardButton = type("StandardButton", (), {"Yes": 1, "No": 2})
+        answer, default, text = 2, None, ""
+
+        def __init__(self, _icon, _title, text, *_args):
+            Ask.text = text
+
+        def setDefaultButton(self, b):  # noqa: N802
+            Ask.default = b
+
+        def exec(self):
+            return Ask.answer
+
+    monkeypatch.setattr(pages, "QMessageBox", Ask)
+    pros.plan_soil_for(ids[1])
+    win.wait()
+    assert Ask.default == 2 and "numbered again" in Ask.text
+    assert pd.read_csv(soil)["sample_id"].tolist() == first, "No keeps the plan and its sample IDs"
+    Ask.answer = 1
+    pros.plan_soil_for(ids[1])
+    win.wait()
+    assert {ids[0], ids[1]} <= set(pd.read_csv(soil)["target_id"])
+
+    # Retraining can renumber targets: plans older than targets.gpkg are out of date. The card says so, and
+    # replacing them asks first.
+    later = time.time() + 60
+    os.utime(c.path("outputs") / "targets.gpkg", (later, later))
+    pros._select(ids[2])
+    assert "predate the last training" in pros.pop_detail.text() and pros.pop_drone.text() == "Plan drone survey"
+    before = pd.read_csv(missions)["target_id"].tolist()
+    Ask.answer = 2
+    pros.plan_drone_for(ids[2])
+    win.wait()
+    assert pd.read_csv(missions)["target_id"].tolist() == before, "No keeps the old flight plans"
+    Ask.answer = 1
+    pros.plan_drone_for(ids[2])
+    win.wait()
+    assert pd.read_csv(missions)["target_id"].tolist() == [ids[2]]
 
 
 def test_bundled_templates_match_the_cli_configs():

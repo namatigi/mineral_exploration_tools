@@ -14,8 +14,9 @@ from pathlib import Path
 
 import pandas as pd
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QFontDatabase, QGuiApplication
+from PySide6.QtGui import QColor, QFontDatabase, QGuiApplication
 from PySide6.QtWidgets import (
+    QButtonGroup,
     QCheckBox,
     QComboBox,
     QDialog,
@@ -24,6 +25,7 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QFormLayout,
     QFrame,
+    QGraphicsDropShadowEffect,
     QGridLayout,
     QHBoxLayout,
     QInputDialog,
@@ -35,7 +37,9 @@ from PySide6.QtWidgets import (
     QPushButton,
     QSpinBox,
     QSplitter,
+    QTableView,
     QTabWidget,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -44,6 +48,7 @@ from zamex import geosoft
 from zamex.app import project as proj
 from zamex.app import status, theme
 from zamex.app.resources import access_hint, default_projects_dir, gcs_binary
+from zamex.app.mapview import MapView, map_data
 from zamex.app.status import S2_INDICES
 from zamex.app.widgets import Card, CaptureBars, ImageView, open_path, run_cli, set_table, table
 
@@ -689,10 +694,12 @@ class ProspectivityPage(Page):
         self.targets = table()
         ll.addWidget(Card("Targets", "new target = no known occurrence inside", self.targets), 1)
         split.addWidget(left)
-        self.map = ImageView("The prospectivity map appears here after training.")
-        split.addWidget(Card("Prospectivity map", "score, targets and known occurrences", self.map))
+        split.addWidget(self._map_card())
         split.setSizes([430, 700])
         self.layout_.addWidget(split, 1)
+        self.targets.selectionModel().selectionChanged.connect(lambda *_: self._table_selected())
+        self.targets.doubleClicked.connect(lambda *_: self.mapview.zoom_to_target(self.mapview.selected or ""))
+        self._map_key = None
 
     def _options_row(self) -> QHBoxLayout:
         row = QHBoxLayout()
@@ -762,6 +769,233 @@ class ProspectivityPage(Page):
             have = True
         self.soil_hint.setText("" if have else "(none yet: Geochemistry → Find soil anomalies)")
 
+    # ---- the interactive map ------------------------------------------------------------------
+    def _map_card(self) -> Card:
+        card = Card(None)
+        bar_frame = QFrame()
+        bar_frame.setObjectName("cardHead")
+        bar = QHBoxLayout(bar_frame)
+        bar.setContentsMargins(10, 6, 12, 6)
+        bar.setSpacing(10)
+        seg = QHBoxLayout()
+        seg.setSpacing(0)
+        self.band_group = QButtonGroup(self)
+        for i, (key, label) in enumerate((("score", "Score"), ("uncertainty", "Uncertainty"),
+                                          ("percentile", "Percentile"))):
+            b = QPushButton(label)
+            b.setObjectName("segment")
+            b.setCheckable(True)
+            b.setChecked(i == 0)
+            b.setProperty("band", key)
+            b.setToolTip({"score": "The model's score (PU-bagged probability)",
+                          "uncertainty": "How much the score varies between bagging rounds",
+                          "percentile": "Rank of each cell's score, 100 = best"}[key])
+            self.band_group.addButton(b, i)
+            seg.addWidget(b)
+        self.band_group.buttonClicked.connect(lambda b: self.mapview.show_band(b.property("band")))
+        bar.addLayout(seg)
+        self.layer_boxes = {}
+        for key, label in (("targets", "Targets"), ("occurrences", "Occurrences"), ("faults", "Faults"),
+                           ("soil_anomalies", "Soil anomalies")):
+            cb = QCheckBox(label)
+            cb.setChecked(key != "soil_anomalies")
+            cb.toggled.connect(lambda on, k=key: self.mapview.set_layer_visible(k, on))
+            bar.addWidget(cb)
+            self.layer_boxes[key] = cb
+        bar.addStretch(1)
+        card.body.addWidget(bar_frame)
+        self.mapview = MapView()
+        self.mapview.target_clicked.connect(self._map_clicked)
+        card.body.addWidget(self.mapview, 1)
+        self.popup = self._target_popup()
+        self.mapview.add_overlay(self.popup, "tr")
+        self.popup.hide()
+        return card
+
+    def _target_popup(self) -> QFrame:
+        box = QFrame()
+        box.setObjectName("mapPopup")
+        box.setFixedWidth(236)
+        shadow = QGraphicsDropShadowEffect(box)
+        shadow.setBlurRadius(18)
+        shadow.setOffset(0, 4)
+        shadow.setColor(QColor(0, 0, 0, 90))
+        box.setGraphicsEffect(shadow)
+        lay = QVBoxLayout(box)
+        lay.setContentsMargins(12, 10, 12, 12)
+        lay.setSpacing(6)
+        top = QHBoxLayout()
+        self.pop_title = QLabel()
+        self.pop_title.setStyleSheet("font-size: 15px; font-weight: 700;")
+        self.pop_status = QLabel()
+        close = QToolButton()
+        close.setText("×")
+        close.setAutoRaise(True)
+        close.setToolTip("Close")
+        close.clicked.connect(lambda: self._select(None))
+        top.addWidget(self.pop_title)
+        top.addWidget(self.pop_status)
+        top.addStretch(1)
+        top.addWidget(close)
+        lay.addLayout(top)
+        self.pop_detail = QLabel()
+        self.pop_detail.setObjectName("muted")
+        self.pop_detail.setWordWrap(True)
+        lay.addWidget(self.pop_detail)
+        self.pop_drone = self.win.button("Plan drone survey", lambda: self.plan_drone_for(self.mapview.selected))
+        self.pop_soil = self.win.button("Plan soil sampling", lambda: self.plan_soil_for(self.mapview.selected))
+        zoom = self.win.button("Zoom to target", lambda: self.mapview.zoom_to_target(self.mapview.selected or ""))
+        for b in (self.pop_drone, self.pop_soil, zoom):
+            lay.addWidget(b)
+        return box
+
+    def _refresh_map(self, cfg) -> None:
+        out = cfg.path("outputs")
+        files = [out / "prospectivity.tif", out / "targets.gpkg", cfg.path("hub")]
+        key = tuple(f.stat().st_mtime_ns if f.exists() else 0 for f in files)
+        if key != self._map_key:  # re-read only when the model or the hub changed
+            self._map_key = key
+            selected = self.mapview.selected
+            data = map_data(cfg)
+            self.mapview.set_data(data)
+            for name, cb in self.layer_boxes.items():
+                there = data is not None and (name in self.mapview.groups)
+                cb.setEnabled(there)
+                self.mapview.set_layer_visible(name, cb.isChecked())
+            self._select(selected if selected in self.mapview.target_items else None)
+        elif self.mapview.selected:
+            self._show_popup(self.mapview.selected)  # the planned / not-planned buttons may have changed
+
+    def _map_clicked(self, tid: str) -> None:
+        self._select(tid or None)
+
+    def _table_selected(self) -> None:
+        rows = self.targets.selectionModel().selectedRows()
+        df = self.targets.model().frame()
+        if rows and len(df):
+            tid = str(df.iloc[rows[0].row()]["target_id"])
+            if tid != self.mapview.selected:
+                self._select(tid)
+
+    def _select(self, tid: str | None) -> None:
+        """Select a target on the map, in the table and in the pop-up (None: clear all three)."""
+        self.mapview.select_target(tid)
+        df = self.targets.model().frame()
+        if tid and len(df) and "target_id" in df:
+            match = df.index[df["target_id"].astype(str) == tid]
+            if len(match):
+                row = df.index.get_loc(match[0])
+                if not any(r.row() == row for r in self.targets.selectionModel().selectedRows()):
+                    self.targets.selectRow(row)
+                self.targets.scrollTo(self.targets.model().index(row, 0),
+                                      QTableView.ScrollHint.PositionAtCenter)
+        elif not tid:
+            self.targets.clearSelection()
+        if tid:
+            self._show_popup(tid)
+        else:
+            self.popup.hide()
+
+    def _plans(self) -> dict:
+        """What is planned already: flight plans and the soil-sampling plan, each with the targets it covers
+        (only those that still exist) and whether it predates the targets (made before the model was last
+        trained, when target numbers may have pointed at other areas)."""
+        cfg = self.cfg()
+        targets = cfg.path("outputs") / "targets.gpkg"
+        made = targets.stat().st_mtime if targets.exists() else 0
+        exist = set(self.mapview.target_items)
+        out = {}
+        for kind, path in (("drone", cfg.path("missions") / "mission_summary.csv"),
+                           ("soil", cfg.path("field") / "plan" / "planned_samples.csv")):
+            df = _read_csv(path)
+            ids = [] if df is None else [t for t in dict.fromkeys(df["target_id"].dropna().astype(str)) if t in exist]
+            stale = df is not None and path.stat().st_mtime < made
+            out[kind] = {"exists": df is not None, "stale": stale, "ids": [] if stale else ids,
+                         "old_ids": ids if stale else []}
+        return out
+
+    def _show_popup(self, tid: str) -> None:
+        targets = self.mapview.data["targets"] if self.mapview.data else None
+        if targets is None or tid not in set(targets["target_id"]):
+            self.popup.hide()
+            return
+        t = targets[targets["target_id"] == tid].iloc[0]
+        new = t["status"] == "new target"
+        self.pop_title.setText(tid)
+        self.pop_status.setText(t["status"])
+        self.pop_status.setStyleSheet(
+            f"background: {'#dbeafe' if new else theme.LINE_SOFT}; color: {'#1d4ed8' if new else theme.TEXT}; "
+            "border-radius: 8px; padding: 1px 7px; font-size: 11px; font-weight: 700;")
+        unc = t.get("mean_uncertainty", float("nan"))
+        known = int(t.get("known_occurrences", 0) or 0)
+        plans = self._plans()
+        stale = [w for w, k in (("flight plans", "drone"), ("sampling plan", "soil")) if plans[k]["stale"]]
+        self.pop_detail.setTextFormat(Qt.TextFormat.RichText)
+        self.pop_detail.setText(
+            f"{t['area_km2']:.1f} km² · mean score {t['mean_score']:.2f}"
+            + (f" · uncertainty ±{unc:.2f}" if unc == unc else "")
+            + f"<br>{known} known occurrence{'s' if known != 1 else ''} inside"
+            + (f"<br><span style='color:{theme.WARN}'>The {' and '.join(stale)} predate the last training; target "
+               "numbers may have changed since.</span>" if stale else ""))
+        self.pop_drone.setText("Show flight plans" if tid in plans["drone"]["ids"] else "Plan drone survey")
+        self.pop_soil.setText("Show sampling plan" if tid in plans["soil"]["ids"] else "Plan soil sampling")
+        self.popup.show()
+        self.popup.raise_()
+        self.mapview.place_overlays()  # its height follows the text
+
+    def _ask(self, title: str, text: str) -> bool:
+        """A Yes/No question whose default is No."""
+        box = QMessageBox(QMessageBox.Icon.Warning, title, text,
+                          QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, self)
+        box.setDefaultButton(QMessageBox.StandardButton.No)
+        return box.exec() == QMessageBox.StandardButton.Yes
+
+    def plan_drone_for(self, tid: str | None) -> None:
+        """Flight plans for this target. plan-missions --targets replaces the whole set, so the targets that
+        already have plans are planned again with it; plans that predate the targets are replaced, after asking."""
+        if not tid:
+            return
+        p = self._plans()["drone"]
+        if tid in p["ids"]:
+            self.win.show_page("Drone survey")
+            return
+        if p["stale"] and not self._ask(
+                "Plan drone survey",
+                "The current flight plans were made before the model was last trained"
+                + (f" (for {', '.join(p['old_ids'])})" if p["old_ids"] else "")
+                + f", when target numbers may have pointed at other areas.\n\nPlanning {tid} replaces them.\n\n"
+                  "Replace the old flight plans?"):
+            return
+        args = ["plan-missions", "-c", str(self.win.cfg_path), "--targets", *p["ids"], tid]
+        home = self.win.pages["Drone survey"].home.text().strip()
+        if home:
+            args += ["--home", home]
+        self.win.run(f"Plan a drone survey of {tid}", run_cli, args, after=lambda _: self.win.show_page("Drone survey"))
+
+    def plan_soil_for(self, tid: str | None) -> None:
+        """Soil sampling for this target. Any existing plan is replaced, and the sample IDs are numbered again
+        from the start, so it asks first, and No is the default."""
+        if not tid:
+            return
+        p = self._plans()["soil"]
+        if tid in p["ids"]:
+            self.win.show_page("Field sampling")
+            return
+        if p["exists"]:
+            covers = ", ".join(p["ids"] or p["old_ids"]) or "other targets"
+            when = " It was made before the model was last trained, so its target numbers may point at other areas." \
+                if p["stale"] else ""
+            new_set = ", ".join(p["ids"] + [tid])
+            if not self._ask("Plan soil sampling",
+                             f"A sampling plan already exists for {covers}.{when}\n\n"
+                             f"Planning {tid} replaces it with a plan for {new_set}, and the sample IDs are numbered "
+                             "again from the start. IDs already printed on bags or used in the phone form would no "
+                             "longer match.\n\nPlan again only if no crew has used the current plan."):
+                return
+        self.win.run(f"Plan soil sampling over {tid}", run_cli,
+                     ["field-plan", "-c", str(self.win.cfg_path), "--targets", *p["ids"], tid],
+                     after=lambda _: self.win.show_page("Field sampling"))
+
     def _cli(self, label, cmd):
         self.win.run(label, run_cli, [cmd, "-c", str(self.win.cfg_path)])
 
@@ -802,7 +1036,7 @@ class ProspectivityPage(Page):
         self.capture_caption.setVisible(self.capture.isVisibleTo(self.quality))
         set_table(self.targets, _read_layer(out / "targets.gpkg", "targets",
                                             ["target_id", "status", "area_km2", "mean_score", "known_occurrences"]))
-        self.map.set_image(out / "prospectivity.png")
+        self._refresh_map(cfg)
 
 
 # ---------------------------------------------------------------------------------------------

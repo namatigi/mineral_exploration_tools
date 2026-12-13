@@ -59,6 +59,9 @@ QFrame#card {{ background: #ffffff; border: 1px solid {LINE}; border-radius: 8px
 QFrame#cardHead {{ background: transparent; border: none; border-bottom: 1px solid {LINE_SOFT}; }}
 QLabel#cardTitle {{ color: #57534e; font-size: 11px; font-weight: 700; }}
 QLabel#cardNote {{ color: {MUTED}; font-size: 11px; }}
+QPushButton#segment {{ border-radius: 0; padding: 3px 10px; margin: 0 -1px 0 0; }}
+QPushButton#segment:checked {{ background: {ACCENT}; border-color: {ACCENT_DARK}; color: #ffffff; font-weight: 600; }}
+QFrame#mapPopup {{ background: #ffffff; border: 1px solid {LINE}; border-radius: 8px; }}
 QFrame#callout {{ background: #fdf6f1; border: 1px solid #f3d6c4; border-radius: 8px; }}
 QFrame#stepCard {{ background: #ffffff; border: 1px solid {LINE}; border-radius: 8px; }}
 QFrame#stepCard:hover {{ border-color: {FAINT}; }}
