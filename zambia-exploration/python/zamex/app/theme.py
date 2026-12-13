@@ -28,6 +28,10 @@ QMainWindow, QWidget#central, QStackedWidget > QWidget {{ background: {WINDOW}; 
 QToolTip {{ background: {INK}; color: #ffffff; border: none; padding: 4px 6px; }}
 
 QFrame#projectBar {{ background: #ffffff; border-bottom: 1px solid {LINE}; }}
+QToolButton#switcher {{ border: none; border-radius: 6px; padding: 3px 6px; font-size: 14px; font-weight: 600;
+                       color: {INK}; background: transparent; }}
+QToolButton#switcher:hover {{ background: {LINE_SOFT}; }}
+QToolButton#switcher::menu-indicator {{ image: none; width: 0; }}
 QLabel#chip {{ background: {LINE_SOFT}; color: {TEXT}; border-radius: 9px; padding: 2px 9px; font-size: 11px;
               font-weight: 600; }}
 QLabel#chipAccent {{ background: #fde7d6; color: #7c2d12; border-radius: 9px; padding: 2px 9px; font-size: 11px;

@@ -248,6 +248,32 @@ def _add_line_data(cfg_path: Path, src: Path, sub: str, layer_name: str, extra: 
     return layer_name
 
 
+def display_name(cfg_path) -> str:
+    """A project's name as the user wrote it, else its folder's name."""
+    try:
+        return (read_config(cfg_path).get("project") or {}).get("description") or project_root(cfg_path).name
+    except Exception:  # noqa: BLE001
+        return Path(cfg_path).parents[1].name
+
+
+def display_names(cfg_paths) -> list[str]:
+    """Names for a list of projects; two with the same name are told apart by as much of the path to their
+    folders as it takes (``Solwezi pilot (shots6/work)``)."""
+    names = [display_name(p) for p in cfg_paths]
+    parents = [project_root(p).parent.parts for p in cfg_paths]
+    out = []
+    for name, parts in zip(names, parents):
+        same = [q for m, q in zip(names, parents) if m == name]
+        if len(same) == 1:
+            out.append(name)
+            continue
+        depth = 1
+        while depth < 4 and len({q[-depth:] for q in same}) < len(same):
+            depth += 1
+        out.append(f"{name} ({'/'.join(parts[-depth:])})")
+    return out
+
+
 def layer_rows(cfg_path: Path) -> list[dict]:
     """The configured layers with whether their file exists (for the Project page)."""
     raw = read_config(cfg_path)

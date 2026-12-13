@@ -618,3 +618,42 @@ def test_inline_qaqc(tmp_path):
     win.refresh_all()
     assert page.geo_tabs.tabText(0) == "QA/QC ✓" and page.qa_failures.isHidden()
     assert win.step_status["Geochemistry"].lines[-1] == "QA/QC: all 24 checks passed"
+
+
+def test_project_switcher(tmp_path):
+    """The project name in the bar opens a menu: recent projects with the open one ticked, Open, New, the demo."""
+    a = proj.create_project(tmp_path / "A", "Alpha pilot", (27.6, -12.7, 28.0, -12.3), resolution_m=500)
+    b = proj.create_project(tmp_path / "B", "Beta pilot", (27.6, -12.7, 28.0, -12.3), resolution_m=500)
+    win = _window(a)
+    win.settings.setValue("recent", [])  # forget other tests' projects
+    win.set_project(a)
+    win.set_project(b)
+    assert win.switcher.text().startswith("Beta pilot") and win.project_path.text() == str(tmp_path / "B")
+    win._fill_switcher()
+    recent = [x for x in win.switcher_menu.actions() if x.isCheckable()]
+    assert [x.text() for x in recent] == ["Beta pilot", "Alpha pilot"] and recent[0].isChecked()
+    assert {"Open project…", "New project…"} <= {x.text() for x in win.switcher_menu.actions()}
+    recent[1].trigger()  # switch to Alpha
+    assert win.cfg_path == a.resolve() and win.switcher.text().startswith("Alpha pilot")
+    assert win.windowTitle().endswith("Alpha pilot")
+
+    win._job = object()  # while a task runs, the project can't change under it
+    win._set_enabled()
+    assert not (win.switcher.isEnabled() or win.open_action.isEnabled() or win.new_action.isEnabled())
+    win._job = None
+    win._set_enabled()
+    assert win.switcher.isEnabled() and win.open_action.isEnabled()
+
+    twin = proj.create_project(tmp_path / "other" / "A", "Alpha pilot", (27.6, -12.7, 28.0, -12.3), resolution_m=500)
+    assert proj.display_names([a, twin]) == [f"Alpha pilot ({tmp_path.name})", "Alpha pilot (other)"]
+
+    raw = proj.read_config(b)
+    raw["project"]["description"] = "A very long project name that goes on and on about the area and the season"
+    proj.write_config(b, raw)
+    win.set_project(b)
+    assert win.switcher.text().endswith("…  ▾") and "goes on and on" in win.switcher.toolTip()
+    assert win.minimumSizeHint().width() <= 1320, "a long name or path must not widen the window"
+
+    win.cfg_path = None
+    win._update_project_label()
+    assert win.switcher.text().startswith("No project open")

@@ -6,7 +6,7 @@ from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import QSettings, Qt, Signal
-from PySide6.QtGui import QFontDatabase
+from PySide6.QtGui import QAction, QFontDatabase, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
@@ -21,12 +21,15 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
+    QSizePolicy,
     QSpinBox,
     QStackedWidget,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -213,9 +216,15 @@ class MainWindow(QMainWindow):
         hl = QHBoxLayout(bar)
         hl.setContentsMargins(16, 8, 12, 8)
         hl.setSpacing(8)
-        self.project_label = QLabel()
-        self.project_label.setTextFormat(Qt.TextFormat.RichText)
-        hl.addWidget(self.project_label, 1)
+        title = QLabel("Project:")
+        title.setStyleSheet("font-size: 14px; font-weight: 700;")
+        hl.addWidget(title)
+        hl.addWidget(self._switcher())
+        self.project_path = QLabel()
+        self.project_path.setObjectName("muted")
+        self.project_path.setMinimumWidth(0)  # shrinks (cut off) rather than widening the window
+        self.project_path.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        hl.addWidget(self.project_path, 1)
         self.chips = [QLabel() for _ in range(3)]
         for i, chip in enumerate(self.chips):
             chip.setObjectName("chipAccent" if i == 0 else "chip")
@@ -224,6 +233,49 @@ class MainWindow(QMainWindow):
         hl.addWidget(self.button("Configuration…", lambda: self.pages["Project & data"].edit_config()))
         hl.addWidget(self.button("Open project folder", lambda: open_path(self.project_root())))
         return bar
+
+    def _switcher(self) -> QToolButton:
+        """The project name in the bar opens a menu: recent projects (the open one ticked), Open, New, the demo.
+        Like the buttons, it is locked while a task runs."""
+        self.open_action = QAction("Open project…", self)
+        self.open_action.setShortcut(QKeySequence.StandardKey.Open)
+        self.open_action.triggered.connect(self.open_project)
+        self.new_action = QAction("New project…", self)
+        self.new_action.setShortcut(QKeySequence.StandardKey.New)
+        self.new_action.triggered.connect(self.new_project)
+        for action in (self.open_action, self.new_action):
+            self.addAction(action)  # the shortcuts work anywhere in the window
+            self.track(action, needs_project=False)
+        self.switcher = QToolButton()
+        self.switcher.setObjectName("switcher")
+        self.switcher.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.switcher.setToolTip("Switch to another project, or open or create one")
+        self.switcher_menu = QMenu(self.switcher)
+        self.switcher_menu.setToolTipsVisible(True)
+        self.switcher_menu.aboutToShow.connect(self._fill_switcher)
+        self.switcher.setMenu(self.switcher_menu)
+        return self.track(self.switcher, needs_project=False)
+
+    def _fill_switcher(self) -> None:
+        m = self.switcher_menu
+        m.clear()
+        recent = self.recent_projects()
+        if recent:
+            m.addSection("Recent projects")
+        for p, name in zip(recent, proj.display_names(recent)):
+            action = m.addAction(name)
+            action.setCheckable(True)
+            action.setChecked(self.cfg_path is not None and p.resolve() == self.cfg_path)
+            action.setToolTip(str(proj.project_root(p)))
+            action.triggered.connect(lambda _=False, p=p: self.switch_to(p))
+        m.addSeparator()
+        m.addAction(self.open_action)
+        m.addAction(self.new_action)
+        m.addAction("Run the demo (synthetic data)", lambda: self.pages["Start"].run_demo())
+
+    def switch_to(self, cfg_path) -> None:
+        if self.cfg_path is None or Path(cfg_path).resolve() != self.cfg_path:
+            self.set_project(Path(cfg_path))
 
     def _log_bar(self) -> QFrame:
         bar = QFrame()
@@ -294,15 +346,17 @@ class MainWindow(QMainWindow):
     def _update_project_label(self):
         cfg = self.config() if self.cfg_path else None
         if cfg is not None:
-            name = (proj.read_config(self.cfg_path).get("project") or {}).get("description") or cfg.name
-            self.project_label.setText(f"<span style='font-size:14px'><b>Project:</b> {name}</span>&nbsp;&nbsp; "
-                                       f"<span style='color:{theme.MUTED}'>{self.project_root()}</span>")
+            name = proj.display_name(self.cfg_path)
+            short = name if len(name) <= 44 else name[:42].rstrip() + "…"  # a long name must not widen the window
+            self.switcher.setText(f"{short}  ▾")
+            self.switcher.setToolTip(f"{name}\nSwitch to another project, or open or create one")
+            self.project_path.setText(str(self.project_root()))
+            self.project_path.setToolTip(str(self.project_root()))
             self.setWindowTitle(f"{APP_NAME} · {name}")
             texts = [cfg.model.commodity, cfg.crs, f"{cfg.resolution_m:g} m cells"]
         else:
-            self.project_label.setText("<span style='font-size:14px'><b>No project open</b></span>&nbsp;&nbsp; "
-                                       f"<span style='color:{theme.MUTED}'>run the demo, or create or open a project"
-                                       "</span>")
+            self.switcher.setText("No project open  ▾")
+            self.project_path.setText("run the demo, or create or open a project")
             self.setWindowTitle(APP_NAME)
             texts = ["", "", ""]
         for chip, text in zip(self.chips, texts):

@@ -51,6 +51,7 @@ zambia-exploration/
 
 zamex Desktop is a window over everything below, for geologists and field teams who don't use the command line.
 - **Pages:** a sidebar takes you through Start → Project & data → Prospectivity → Drone survey → Drone data → Field sampling → Geochemistry.
+- **Projects:** the project's name at the top of the window opens a menu of recent projects, *Open project…* (Ctrl/⌘+O), *New project…* (Ctrl/⌘+N) and the demo.
 - **Buttons:** each button runs the same tested code as the `zamex` commands, in the background, with a live activity log.
 - **Results:** maps and tables appear in the window, and "Open …" buttons open folders, the QField project, the phone form and the QA/QC workbook.
 

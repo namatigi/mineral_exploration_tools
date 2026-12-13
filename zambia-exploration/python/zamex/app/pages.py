@@ -289,9 +289,9 @@ class StartPage(Page):
 
     def refresh(self):
         self.recent.clear()
-        for p in self.win.recent_projects():
-            root = proj.project_root(p) if p.suffix in (".yaml", ".yml") else p
-            item = QListWidgetItem(root.name)
+        recent = self.win.recent_projects()
+        for p, name in zip(recent, proj.display_names(recent)):
+            item = QListWidgetItem(name)
             item.setData(Qt.ItemDataRole.UserRole, str(p))
             item.setToolTip(str(p))
             self.recent.addItem(item)
@@ -992,7 +992,7 @@ class ProspectivityPage(Page):
     def _refresh_map(self, cfg) -> None:
         out = cfg.path("outputs")
         files = [out / "prospectivity.tif", out / "targets.gpkg", cfg.path("hub")]
-        key = tuple(f.stat().st_mtime_ns if f.exists() else 0 for f in files)
+        key = (str(self.win.cfg_path), *(f.stat().st_mtime_ns if f.exists() else 0 for f in files))  # per project
         if key != self._map_key:  # re-read only when the model or the hub changed
             self._map_key = key
             selected = self.mapview.selected
