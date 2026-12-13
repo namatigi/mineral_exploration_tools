@@ -42,26 +42,38 @@ def read_raster(path) -> tuple[np.ndarray, list[str]]:
     return data, names
 
 
-def reproject_to_grid(path, grid: Grid, band: int = 1, resampling: str = "bilinear") -> np.ndarray:
-    """Read one band of any GDAL raster and resample it onto ``grid``."""
+def reproject_to_grid(path, grid: Grid, band: int = 1, resampling: str = "bilinear",
+                      crs: str | None = None) -> np.ndarray:
+    """Read one band of any GDAL raster, or a Geosoft grid (.grd/.gxf), and resample it onto ``grid``.
+    ``crs`` is used when the file has no map projection of its own."""
     try:
         method = Resampling[resampling]
     except KeyError:
         raise ValueError(f"unknown resampling '{resampling}' (try bilinear, nearest, cubic, average)") from None
-    with rasterio.open(path) as src:
-        if src.crs is None:
-            raise ValueError(f"{path} has no CRS; fix it with gdal_edit.py -a_srs before ingesting")
-        data = _nodata_to_nan(src.read(band).astype(np.float64), src.nodata)
-        out = np.full(grid.shape, np.nan, dtype=np.float64)
-        reproject(
-            source=data,
-            destination=out,
-            src_transform=src.transform,
-            src_crs=src.crs,
-            src_nodata=np.nan,
-            dst_transform=grid.transform,
-            dst_crs=grid.crs,
-            dst_nodata=np.nan,
-            resampling=method,
-        )
+    from zamex import geosoft
+
+    if geosoft.is_geosoft_grid(path) or Path(path).suffix.lower() == ".gxf":
+        g = geosoft.read_grid(path, crs)
+        if not g.crs:
+            raise geosoft.CRSNeeded(path, g.crs_note)
+        data, src_transform, src_crs = g.data, g.transform, g.crs
+    else:
+        with rasterio.open(path) as src:
+            src_crs = src.crs or crs
+            if src_crs is None:
+                raise ValueError(f"{path} has no CRS; add 'crs: EPSG:...' to the layer in the configuration")
+            data = _nodata_to_nan(src.read(band).astype(np.float64), src.nodata)
+            src_transform = src.transform
+    out = np.full(grid.shape, np.nan, dtype=np.float64)
+    reproject(
+        source=data,
+        destination=out,
+        src_transform=src_transform,
+        src_crs=src_crs,
+        src_nodata=np.nan,
+        dst_transform=grid.transform,
+        dst_crs=grid.crs,
+        dst_nodata=np.nan,
+        resampling=method,
+    )
     return out

@@ -99,7 +99,7 @@ def ingest_rasters(cfg: Config, grid: Grid, hub: Hub) -> list[str]:
         src = cfg.resolve(spec.path)
         if not src.exists():
             raise FileNotFoundError(f"{spec.name}: {src} not found (see README, 'Getting the data')")
-        arr = reproject_to_grid(src, grid, resampling=spec.resampling)
+        arr = reproject_to_grid(src, grid, resampling=spec.resampling, crs=spec.crs)
         cover = float(np.isfinite(arr).mean())
         if cover == 0:
             raise ValueError(f"{spec.name}: no data inside the area; check the file's CRS and extent")
