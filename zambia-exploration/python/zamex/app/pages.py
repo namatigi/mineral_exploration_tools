@@ -15,6 +15,7 @@ import pandas as pd
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont, QGuiApplication
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QDialog,
     QDialogButtonBox,
@@ -495,6 +496,22 @@ class ProjectPage(Page):
 
 
 # ---------------------------------------------------------------------------------------------
+ALGORITHMS = {"random_forest": "Random forest", "xgboost": "XGBoost"}
+SOIL_ANOMALIES = "soil_anomalies"  # the hub layer that `soil-anomalies` writes (Geochemistry page)
+TRAINING_SETTINGS = ("algorithm", "n_bags", "extra_positive_layers", "reliable_negative_layers")
+
+
+def xgboost_available() -> bool:
+    """XGBoost is optional: `pip install '.[xgboost]'`; the installers leave it out."""
+    return importlib.util.find_spec("xgboost") is not None
+
+
+def _training_settings(source) -> dict:
+    """The settings that change a trained model, from ModelSettings or a report's "settings"."""
+    get = source.get if isinstance(source, dict) else lambda k, d=None: getattr(source, k, d)
+    return {k: sorted(get(k, [])) if k.endswith("layers") else get(k) for k in TRAINING_SETTINGS}
+
+
 class ProspectivityPage(Page):
     title = "Prospectivity"
     intro = ("Load the data into the hub, build the model inputs, and train the model. Known occurrences teach it "
@@ -509,6 +526,7 @@ class ProspectivityPage(Page):
         self.add_action("Run all steps", lambda: self._cli("Load, build and train", "run"),
                         tip="Also writes drone survey plans for the top targets")
         self.finish_actions()
+        self.layout_.addLayout(self._options_row())
         split = QSplitter(Qt.Orientation.Horizontal)
         left = QWidget()
         ll = QVBoxLayout(left)
@@ -527,6 +545,74 @@ class ProspectivityPage(Page):
         split.setSizes([480, 700])
         self.layout_.addWidget(split, 1)
 
+    def _options_row(self) -> QHBoxLayout:
+        row = QHBoxLayout()
+        row.addWidget(QLabel("<b>Model options</b>"))
+        self.algorithm = QComboBox()
+        for key, label in ALGORITHMS.items():
+            self.algorithm.addItem(label, key)
+        self.algorithm.setToolTip("The classifier trained in every bagging round")
+        self.bags = QSpinBox()
+        self.bags.setRange(1, 200)
+        self.bags.setSuffix(" bags")
+        self.bags.setToolTip("Bagging rounds: more give a steadier score and uncertainty map, "
+                             "but training takes longer")
+        self.soil = QCheckBox("Learn from soil anomalies")
+        self.soil.setToolTip("Cells near the soil anomalies found on the Geochemistry page count as mineralised, "
+                             "alongside the known occurrences")
+        self.soil_hint = QLabel()
+        self.soil_hint.setStyleSheet("color: #777;")
+        for w in (self.algorithm, self.bags, self.soil):
+            self.win.track(w)
+            row.addWidget(w)
+        row.insertSpacing(3, 12)
+        row.addWidget(self.soil_hint)
+        row.addStretch(1)
+        self._loading = False
+        self.algorithm.currentIndexChanged.connect(self._save_options)
+        self.bags.editingFinished.connect(self._save_options)
+        self.soil.toggled.connect(self._save_options)
+        return row
+
+    def _save_options(self, *_):
+        cfg = self.cfg()
+        if self._loading or cfg is None:
+            return
+        raw = proj.read_config(self.win.cfg_path)
+        model = raw.setdefault("model", {})
+        others = [n for n in cfg.model.extra_positive_layers if n != SOIL_ANOMALIES]
+        wanted = {"algorithm": self.algorithm.currentData(), "n_bags": int(self.bags.value()),
+                  "extra_positive_layers": others + ([SOIL_ANOMALIES] if self.soil.isChecked() else [])}
+        if all(getattr(cfg.model, k) == v for k, v in wanted.items()):
+            return  # e.g. the bags box lost focus without a change
+        model.update(wanted)
+        try:
+            proj.write_config(self.win.cfg_path, raw)
+        except Exception as e:  # noqa: BLE001
+            QMessageBox.warning(self, "Model options not saved", str(e))
+        self.refresh()
+
+    def _refresh_options(self, cfg) -> None:
+        ms = cfg.model
+        self._loading = True
+        try:
+            self.algorithm.setCurrentIndex(max(self.algorithm.findData(ms.algorithm), 0))
+            xgb = self.algorithm.model().item(self.algorithm.findData("xgboost"))
+            xgb.setEnabled(xgboost_available() or ms.algorithm == "xgboost")  # keep a configured choice visible
+            xgb.setToolTip("" if xgboost_available() else
+                           "XGBoost is not part of this installation (from source: pip install '.[xgboost]')")
+            self.bags.setValue(int(ms.n_bags))
+            self.soil.setChecked(SOIL_ANOMALIES in ms.extra_positive_layers)
+        finally:
+            self._loading = False
+        from zamex.hub import Hub
+
+        try:
+            have = Hub(cfg).has_vector(SOIL_ANOMALIES)
+        except Exception:  # noqa: BLE001  (an unreachable PostGIS hub must not hide the page)
+            have = True
+        self.soil_hint.setText("" if have else "(none yet: Geochemistry → Find soil anomalies)")
+
     def _cli(self, label, cmd):
         self.win.run(label, run_cli, [cmd, "-c", str(self.win.cfg_path)])
 
@@ -534,6 +620,7 @@ class ProspectivityPage(Page):
         cfg = self.cfg()
         if cfg is None:
             return
+        self._refresh_options(cfg)
         out = cfg.path("outputs")
         rep = out / "model_report.json"
         if rep.exists():
@@ -541,15 +628,24 @@ class ProspectivityPage(Page):
             cv = r["cross_validation"]
             cap = cv["capture_of_held_out_positives"]
             pct = lambda v: "–" if v is None else f"{v:.0%}"  # noqa: E731
-            self.metrics.setText(
-                f"<b>{r['commodity']} model</b> over {r['cells_modelled']:,} cells "
-                f"({r['occurrences']} known occurrences)<br>"
-                f"Spatial cross-validation AUC: <b>{cv['mean_auc']:.2f}</b> (0.5 = random, 1 = perfect)<br>"
-                f"Held-out occurrences in the top 5 / 10 / 20 % of the area: "
-                f"<b>{pct(cap['top_5pct'])} / {pct(cap['top_10pct'])} / {pct(cap['top_20pct'])}</b> "
-                f"(random: 5 / 10 / 20 %)<br>"
-                f"Most useful inputs: {', '.join(r['top_features'][:4])}<br>"
-                f"Targets: <b>{r['targets']['count']}</b>, of which {r['targets']['new']} new")
+            text = (f"<b>{r['commodity']} model</b> over {r['cells_modelled']:,} cells "
+                    f"({r['occurrences']} known occurrences)<br>"
+                    f"Spatial cross-validation AUC: <b>{cv['mean_auc']:.2f}</b> (0.5 = random, 1 = perfect)<br>"
+                    f"Held-out occurrences in the top 5 / 10 / 20 % of the area: "
+                    f"<b>{pct(cap['top_5pct'])} / {pct(cap['top_10pct'])} / {pct(cap['top_20pct'])}</b> "
+                    f"(random: 5 / 10 / 20 %)<br>"
+                    f"Most useful inputs: {', '.join(r['top_features'][:4])}<br>"
+                    f"Targets: <b>{r['targets']['count']}</b>, of which {r['targets']['new']} new")
+            if "settings" in r:  # reports from before zamex Desktop had model options don't say
+                s = r["settings"]
+                used = f"{ALGORITHMS.get(s['algorithm'], s['algorithm'])}, {s['n_bags']} bags"
+                if SOIL_ANOMALIES in s.get("extra_positive_layers", []):
+                    used += ", soil anomalies as extra examples"
+                text += f"<br>Trained with: {used}"
+                if _training_settings(s) != _training_settings(cfg.model):
+                    text += ("<br><span style='color:#b45309'>The model options differ from the ones this model was "
+                             "trained with; ‘3 · Train model’ uses the options above.</span>")
+            self.metrics.setText(text)
         else:
             self.metrics.setText("No model yet: run the steps above.")
         set_table(self.targets, _read_layer(out / "targets.gpkg", "targets",
@@ -923,7 +1019,8 @@ class GeochemPage(Page):
     title = "Geochemistry"
     intro = ("Import portable-XRF exports and laboratory assay sheets, calibrate the pXRF against the lab, check the "
              "certified reference materials, blanks and duplicates, and map soil anomalies. Anomalies can be added to "
-             "the model as extra training examples (Edit configuration: model → extra_positive_layers: [soil_anomalies]).")
+             "the model as extra training examples: tick ‘Learn from soil anomalies’ on the Prospectivity page and "
+             "train again.")
 
     def __init__(self, win):
         super().__init__(win)

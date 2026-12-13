@@ -206,6 +206,11 @@ def run_model(cfg: Config, stack: FeatureStack | None = None, hub: Hub | None = 
         "reliable_negative_cells": int(reliable.sum()) if reliable is not None else 0,
         "occurrences": int(len(occ)),
         "features": stack.names,
+        "settings": {  # what this model was trained with (zamex Desktop compares them with the current options)
+            "algorithm": ms.algorithm, "n_bags": ms.n_bags, "n_estimators": ms.n_estimators,
+            "extra_positive_layers": list(ms.extra_positive_layers),
+            "reliable_negative_layers": list(ms.reliable_negative_layers),
+        },
         "top_features": importance.head(5)["feature"].tolist(),
         "cross_validation": cv,
         "targets": {

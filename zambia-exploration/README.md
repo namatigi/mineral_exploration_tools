@@ -58,7 +58,7 @@ zamex Desktop is a window over everything below, for geologists and field teams 
 |---|---|
 | Start | Run the demo (a synthetic project), create a new project, open a recent one |
 | Project & data | Set the study area and commodity; **Add data file…** copies a map, grid or occurrence list into the project and registers it, asking which column holds what. It also takes Geosoft grids (`.grd`, `.gxf`) and grids Geosoft XYZ line data. See what's loaded in the data hub. **Sentinel-2:** **Start Earth Engine export** (`s2-export`) and **Compute indices from download…** (`s2-indices`), which also adds iron oxide, clay/hydroxyl and NDVI to the data layers |
-| Prospectivity | Load data → build features → train; model quality, the prospectivity map and the ranked targets |
+| Prospectivity | Load data → build features → train. **Model options:** random forest or XGBoost (offered only when installed with `pip install '.[xgboost]'`; the installers leave it out), the number of bagging rounds, and **Learn from soil anomalies**. Model quality, what the model was trained with (and a note when the options have changed since), the prospectivity map and the ranked targets |
 | Drone survey | Flight plans per target, **Check flight plans** (the same safety checks as `zamex-gcs`), and a ready-to-copy `zamex-gcs fly` command |
 | Drone data | **Import flight logs…** (`ingest-flight`) and **Grid a sensor survey…** (`grid-drone`, asking which column to grid); the flights, flights logged per target against the plans, and each gridded survey's map |
 | Field sampling | Soil-sampling plan, offline basemap download, QField folder, phone form; **Import field records…** lists every problem found |
@@ -286,7 +286,7 @@ The environment path must contain no spaces, which is why it lives in `~/.zamex`
 - **Field duplicates:** half absolute relative difference at most 20 %.
 
 **Anomalies and the model.** The soil map uses the Rust IDW gridding. The anomaly threshold is median + k × MAD (median absolute deviation) on log10 values, so a few very high values can't inflate the background. The results go to two hub layers:
-- **`soil_anomalies`:** add it to `model.extra_positive_layers` and retrain (`zamex train`) to teach the model what was found on the ground.
+- **`soil_anomalies`:** add it to `model.extra_positive_layers` and retrain (`zamex train`) to teach the model what was found on the ground. In zamex Desktop, tick **Learn from soil anomalies** on the Prospectivity page and train again.
 - **`soil_barren`:** background sites with no anomaly nearby. They can be used as `model.reliable_negative_layers`, but only with care: a quiet surface doesn't rule out a deposit under deep cover, as in much of the Copperbelt, so this is off by default.
 
 ## Stage 3: flying the plans with `zamex-gcs`

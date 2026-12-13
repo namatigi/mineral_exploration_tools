@@ -1,5 +1,6 @@
 """zamex Desktop: project helpers, and the window driving a real (small) run headlessly."""
 
+import json
 import os
 
 import geopandas as gpd
@@ -69,6 +70,16 @@ def test_window_runs_the_demo_and_shows_results(tmp_path):
     pros = win.pages["Prospectivity"]
     assert "cross-validation AUC" in pros.metrics.text()
     assert pros.targets.model().rowCount() > 0
+    report = json.loads((Config.load(cfg).path("outputs") / "model_report.json").read_text())
+    assert report["settings"]["algorithm"] == "random_forest" and report["settings"]["n_bags"] == 2
+    assert "Trained with: Random forest, 2 bags" in pros.metrics.text() and "differ" not in pros.metrics.text()
+    pros.bags.setValue(3)
+    pros.bags.editingFinished.emit()
+    assert Config.load(cfg).model.n_bags == 3
+    assert "differ from the ones this model was trained with" in pros.metrics.text()
+    pros.bags.setValue(2)
+    pros.bags.editingFinished.emit()
+    assert "differ" not in pros.metrics.text()
     assert win.pages["Drone survey"].missions.model().rowCount() == 1
     assert win.save_screenshots(tmp_path / "shots") == 0 and len(list((tmp_path / "shots").glob("*.png"))) == 7
 
@@ -272,6 +283,43 @@ def test_drone_data_page_imports_flights_and_grids_a_survey(tmp_path):
     assert page.grids.model().rowCount() == 1
     assert page.grids.model().frame()["name"].iloc[0] == "drone_mag_nT_T001_mag"
     assert page.map._pix is not None, "the quick-look map is shown"
+
+
+def test_model_options_on_the_prospectivity_page(tmp_path, monkeypatch):
+    from zamex.app import pages
+
+    cfg = proj.create_project(tmp_path / "Pilot", "Pilot", (27.6, -12.7, 28.0, -12.3), resolution_m=500)
+    raw = proj.read_config(cfg)
+    raw["model"]["extra_positive_layers"] = ["my_layer"]  # set by hand in the YAML: must survive the tick box
+    proj.write_config(cfg, raw)
+    monkeypatch.setattr(pages, "xgboost_available", lambda: False)
+    win = _window(cfg)
+    page = win.pages["Prospectivity"]
+    assert page.algorithm.currentData() == "random_forest" and page.bags.value() == 25 and not page.soil.isChecked()
+    xgb = page.algorithm.model().item(page.algorithm.findData("xgboost"))
+    assert not xgb.isEnabled() and "not part of this installation" in xgb.toolTip()
+    assert "none yet" in page.soil_hint.text()
+
+    page.bags.setValue(40)
+    page.bags.editingFinished.emit()
+    page.soil.setChecked(True)
+    model = Config.load(cfg).model
+    assert model.n_bags == 40 and model.extra_positive_layers == ["my_layer", "soil_anomalies"]
+    page.soil.setChecked(False)
+    assert Config.load(cfg).model.extra_positive_layers == ["my_layer"]
+
+    monkeypatch.setattr(pages, "xgboost_available", lambda: True)
+    page.refresh()
+    assert xgb.isEnabled()
+    page.algorithm.setCurrentIndex(page.algorithm.findData("xgboost"))
+    assert Config.load(cfg).model.algorithm == "xgboost"
+
+    win._job = object()  # a task is running: the options are locked like the buttons
+    win._set_enabled()
+    assert not (page.algorithm.isEnabled() or page.bags.isEnabled() or page.soil.isEnabled())
+    win._job = None
+    win._set_enabled()
+    assert page.bags.isEnabled()
 
 
 def test_add_data_dialog_grids_geosoft_line_data(tmp_path, monkeypatch):

@@ -190,8 +190,12 @@ class MainWindow(QMainWindow):
     def button(self, text, slot, needs_project=True) -> QPushButton:
         b = QPushButton(text)
         b.clicked.connect(slot)
-        self._buttons.append((b, needs_project))
-        return b
+        return self.track(b, needs_project)
+
+    def track(self, widget, needs_project=True):
+        """Enable ``widget`` only while no task runs (and a project is open, if it needs one)."""
+        self._buttons.append((widget, needs_project))
+        return widget
 
     def _set_enabled(self):
         idle = self._job is None
