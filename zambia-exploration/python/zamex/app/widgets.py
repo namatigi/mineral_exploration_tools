@@ -11,8 +11,8 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from PySide6.QtCore import QAbstractTableModel, QModelIndex, QSize, Qt, QThread, QUrl, Signal
-from PySide6.QtGui import QColor, QDesktopServices, QPainter, QPixmap
+from PySide6.QtCore import QAbstractTableModel, QModelIndex, QRectF, QSize, Qt, QThread, QUrl, Signal
+from PySide6.QtGui import QColor, QDesktopServices, QFont, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -214,6 +214,72 @@ class Card(QFrame):
 
     def set_title(self, text: str) -> None:
         self.title.setText(text.upper())
+
+
+class PassBars(QWidget):
+    """QA/QC pass rates as a grid: a row per check, a column per data source, each cell a bar and passed/checked;
+    green at 95 % or more, amber from 80 %, red below."""
+
+    ROW, HEAD, LABEL = 24, 18, 96
+
+    def __init__(self):
+        super().__init__()
+        self.checks: list[str] = []
+        self.sources: list[str] = []
+        self.cells: dict[tuple[str, str], tuple[int, int]] = {}  # (check, source) → (passed, checked)
+
+    def set_cells(self, cells: dict[tuple[str, str], tuple[int, int]]) -> None:
+        self.cells = cells
+        self.checks = list(dict.fromkeys(c for c, _ in cells))
+        self.sources = list(dict.fromkeys(s for _, s in cells))
+        self.setFixedHeight(self.HEAD + max(1, len(self.checks)) * self.ROW + 2)
+        self.setVisible(bool(cells))
+        self.update()
+
+    @staticmethod
+    def colour(passed: int, total: int) -> str:
+        rate = passed / total if total else 1.0
+        return theme.OK if rate >= 0.95 else theme.WARN if rate >= 0.8 else theme.BAD
+
+    def paintEvent(self, _event):  # noqa: N802
+        if not self.sources:
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        col_w = (self.width() - self.LABEL) / len(self.sources)
+        font = p.font()
+        small = QFont(font)
+        small.setPixelSize(11)
+        p.setFont(small)
+        p.setPen(QColor(theme.MUTED))
+        for j, source in enumerate(self.sources):
+            p.drawText(QRectF(self.LABEL + j * col_w, 0, col_w - 8, self.HEAD), Qt.AlignmentFlag.AlignLeft, source)
+        for i, check in enumerate(self.checks):
+            y = self.HEAD + i * self.ROW
+            p.setFont(font)
+            p.setPen(QColor(theme.INK))
+            p.drawText(QRectF(0, y, self.LABEL - 6, self.ROW), Qt.AlignmentFlag.AlignVCenter, check)
+            for j, source in enumerate(self.sources):
+                x = self.LABEL + j * col_w
+                if (check, source) not in self.cells:
+                    p.setPen(QColor(theme.FAINT))
+                    p.drawText(QRectF(x, y, col_w, self.ROW), Qt.AlignmentFlag.AlignVCenter, "–")
+                    continue
+                passed, total = self.cells[(check, source)]
+                colour = QColor(self.colour(passed, total))
+                bar_w = max(16.0, col_w - 70)
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QColor(theme.LINE_SOFT))
+                p.drawRoundedRect(QRectF(x, y + 8, bar_w, 8), 3, 3)
+                p.setBrush(colour)
+                p.drawRoundedRect(QRectF(x, y + 8, max(2.0, bar_w * (passed / total if total else 0)), 8), 3, 3)
+                p.setPen(colour)
+                bold = QFont(small)
+                bold.setBold(True)
+                p.setFont(bold)
+                p.drawText(QRectF(x + bar_w + 4, y, col_w - bar_w - 10, self.ROW),
+                           Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, f"{passed}/{total}")
+        p.end()
 
 
 class CaptureBars(QWidget):

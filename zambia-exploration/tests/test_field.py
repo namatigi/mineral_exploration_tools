@@ -1,6 +1,8 @@
 """Stage 2: sampling plan, field-record validation, anomalies, model feedback,
 and a whole synthetic field season end to end."""
 
+from pathlib import Path
+
 import geopandas as gpd
 import numpy as np
 import pandas as pd
@@ -184,11 +186,19 @@ def test_full_season_and_model_feedback(season):
     assert cal["r2"] > 0.9 and 0.95 < cal["slope"] < 1.05
     assert abs(cal["intercept"] - np.log10(1 / 1.3)) < 0.05
 
-    q = run_qaqc(cfg, c["crm_values"])["summary"]
+    result = run_qaqc(cfg, c["crm_values"])
+    q = result["summary"]
     # Raw pXRF fails the +/-20 % CRM check (reads 30 % high); calibrated and lab results pass.
     assert q["pxrf_raw"]["crm"]["pass_rate_pct"] < 20, q
     assert q["pxrf_calibrated"]["crm"]["pass_rate_pct"] >= 90 and q["lab"]["crm"]["pass_rate_pct"] >= 90, q
     assert q["pxrf_calibrated"]["duplicates"]["n_checks"] > 0
+    # ... and the same results are saved for the desktop app, with every failed check spelled out
+    import json
+
+    saved = json.loads(result["summary_file"].read_text())
+    assert saved["summary"] == q and saved["crm_values"] == Path(c["crm_values"]).name
+    raw_crm = [f for f in saved["failures"] if (f["source"], f["check"]) == ("pxrf_raw", "crm")]
+    assert len(raw_crm) == q["pxrf_raw"]["crm"]["n_failed"] and "% recovery" in raw_crm[0]["detail"]
 
     a = soil_anomalies(cfg)
     assert a["anomalies"] > 0 and a["map"].exists()

@@ -55,7 +55,7 @@ from zamex.app.mapview import MapView, map_data
 from zamex.app.sitemap import PROBLEM_COLOURS, STATUS_COLOURS, SiteMap, site_data
 from zamex.app.status import S2_INDICES
 from zamex.model.history import describe_changes, read_runs
-from zamex.app.widgets import Card, CaptureBars, ImageView, open_path, run_cli, set_table, table
+from zamex.app.widgets import Card, CaptureBars, ImageView, PassBars, open_path, run_cli, set_table, table
 
 
 def _read_csv(path) -> pd.DataFrame | None:
@@ -776,6 +776,10 @@ def coverage_image(cov, layer=None, px: int = 360) -> QImage:
     p.drawRect(1, 1, w - 2, h - 2)
     p.end()
     return img
+
+
+QA_SOURCES = {"lab": "lab", "pxrf_calibrated": "pXRF calibrated", "pxrf_raw": "pXRF raw"}
+QA_CHECKS = {"crm": "CRM", "blanks": "blank", "duplicates": "duplicate"}
 
 
 def _training_settings(source) -> dict:
@@ -1664,25 +1668,87 @@ class GeochemPage(Page):
         self.summary.setWordWrap(True)
         self.summary.setTextFormat(Qt.TextFormat.RichText)
         ll.addWidget(Card("In the hub", widget=self.summary, padded=True))
-        self.calibration = table()
-        ll.addWidget(Card("pXRF calibration", "log10 lab = a + b × log10 pXRF", self.calibration), 1)
-        qa_card = Card("QA/QC", "CRMs, blanks and duplicates", padded=True)
+        self.geo_tabs = QTabWidget()
+        self.geo_tabs.setDocumentMode(True)
+        qa = QWidget()
+        ql = QVBoxLayout(qa)
+        ql.setContentsMargins(12, 10, 12, 10)
+        ql.setSpacing(8)
         self.qa_text = QLabel()
+        self.qa_text.setObjectName("muted")
         self.qa_text.setWordWrap(True)
-        qa_card.body.addWidget(self.qa_text)
+        self.qa_bars = PassBars()
+        self.qa_failures = table()
+        self.qa_failures.setToolTip("Every check that failed, worst first; the QA/QC report has all of them")
+        self.qa_failures_label = QLabel("<b>Failed checks</b>")
         report = self.win.button("Open QA/QC report",
                                  lambda: open_path(self.cfg().path("field") / "qa" / "qaqc_report.xlsx"))
         row = QHBoxLayout()
         row.addWidget(report)
         row.addStretch(1)
-        qa_card.body.addLayout(row)
-        ll.addWidget(qa_card)
+        for w in (self.qa_text, self.qa_bars, self.qa_failures_label):
+            ql.addWidget(w)
+        ql.addWidget(self.qa_failures, 1)
+        ql.addLayout(row)
+        self.geo_tabs.addTab(qa, "QA/QC")
+        cal = QWidget()
+        cl = QVBoxLayout(cal)
+        cl.setContentsMargins(0, 0, 0, 0)
+        formula = QLabel("log10 lab = a + b × log10 pXRF, fitted on samples measured both ways")
+        formula.setObjectName("cardNote")
+        formula.setContentsMargins(12, 8, 12, 4)
+        self.calibration = table()
+        cl.addWidget(formula)
+        cl.addWidget(self.calibration, 1)
+        self.geo_tabs.addTab(cal, "pXRF calibration")
+        ll.addWidget(Card(None, widget=self.geo_tabs), 1)
         split.addWidget(left)
         self.map = ImageView("The soil anomaly map appears here.")
         self.map_card = Card("Soil anomalies", "one panel per target", self.map)
         split.addWidget(self.map_card)
-        split.setSizes([400, 760])
+        split.setSizes([470, 690])
         self.layout_.addWidget(split, 1)
+
+    def _refresh_qaqc(self, qa: Path) -> None:
+        """The QA/QC tab from qaqc_summary.json: a bar per check and data source, and every failed check."""
+        saved = qa / "qaqc_summary.json"
+        report = qa / "qaqc_report.xlsx"
+        if not saved.exists():
+            self.qa_bars.set_cells({})
+            set_table(self.qa_failures, None)
+            self.qa_failures_label.hide()
+            self.qa_failures.hide()
+            self.geo_tabs.setTabText(0, "QA/QC")
+            self.qa_text.setText(
+                f"Report written {datetime.fromtimestamp(report.stat().st_mtime):%d %b %Y, %H:%M}; run QA/QC again "
+                "to see its results here." if report.exists() else
+                "No QA/QC yet: ‘Run QA/QC…’ with a CSV of your certified reference values "
+                "(crm, element, value, unit).")
+            return
+        q = json.loads(saved.read_text())
+        cells = {}
+        for check, what in (("crm", "CRM recovery"), ("blanks", "Blanks"), ("duplicates", "Duplicates")):
+            for source in ("lab", "pxrf_calibrated", "pxrf_raw"):
+                s = q.get("summary", {}).get(source, {}).get(check) or {}
+                if s.get("n_checks"):
+                    cells[(what, QA_SOURCES[source])] = (int(s["n_passed"]), int(s["n_checks"]))
+        self.qa_bars.set_cells(cells)
+        failures = pd.DataFrame(q.get("failures", []), columns=["source", "check", "sample", "element", "detail"])
+        failures["source"] = failures["source"].map(lambda v: QA_SOURCES.get(v, v))
+        failures["check"] = failures["check"].map(lambda v: QA_CHECKS.get(v, v))
+        set_table(self.qa_failures, failures if len(failures) else None)
+        n_failed = sum(total - passed for passed, total in cells.values())
+        self.qa_failures_label.setVisible(bool(len(failures)))
+        self.qa_failures.setVisible(bool(len(failures)))
+        self.geo_tabs.setTabText(0, f"QA/QC ({n_failed} failed)" if n_failed else "QA/QC ✓")
+        try:
+            when = f"{datetime.fromisoformat(q['written_utc']).astimezone():%d %b %Y, %H:%M}"
+        except (KeyError, ValueError):
+            when = ""
+        self.qa_text.setText(f"Run {when} with {q.get('crm_values', '?')}. Pass: CRMs within ±20 % of certified · "
+                             f"blanks below {q.get('blank_limit_ppm', 20):g} ppm · duplicates HARD ≤ 20 %."
+                             + ("" if n_failed else " Everything passed."))
+        self.qa_text.setToolTip("\n".join(f"{k}: {v}" for k, v in q.get("criteria", {}).items()))
 
     def _import(self, cmd, what):
         paths, _ = QFileDialog.getOpenFileNames(self, what, str(Path.home()),
@@ -1715,10 +1781,7 @@ class GeochemPage(Page):
                  for name, label in (("pxrf_samples", "pXRF samples"), ("lab_assays", "lab-assayed samples"))
                  if (tables / f"{name}.csv").exists()]
         self.summary.setText("<br>".join(parts) if parts else "No geochemistry yet: import pXRF or lab results.")
-        report = qa / "qaqc_report.xlsx"
-        self.qa_text.setText(f"Report written {datetime.fromtimestamp(report.stat().st_mtime):%d %b %Y, %H:%M}."
-                             if report.exists() else
-                             "No QA/QC report yet: ‘Run QA/QC…’ with your certified values.")
+        self._refresh_qaqc(qa)
         maps = sorted((cfg.path("field") / "maps").glob("soil_*_log10.png"), key=lambda p: p.stat().st_mtime) \
             if (cfg.path("field") / "maps").exists() else []
         self.map_card.note.setText(maps[-1].stem.replace("soil_", "").replace("_log10", "") + ", log10 ppm"

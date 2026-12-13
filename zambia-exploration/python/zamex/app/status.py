@@ -112,6 +112,15 @@ def geochemistry(cfg, cfg_path) -> StepStatus:
         return StepStatus(TODO, ["No pXRF or lab results yet"])
     lines = [" · ".join(f"{n:,} {label}" for label, n in counts.items()) or "Results in the hub",
              "Soil anomalies mapped" if mapped else "Soil anomalies not mapped yet"]
+    saved = cfg.path("field") / "qa" / "qaqc_summary.json"
+    if saved.exists():  # failed QA/QC checks are something to look at
+        summary = json.loads(saved.read_text()).get("summary", {})
+        checks = [c for source in summary.values() for c in source.values() if c.get("n_checks")]
+        failed, total = sum(c["n_failed"] for c in checks), sum(c["n_checks"] for c in checks)
+        if failed:
+            what = f"{failed} of {total} QA/QC checks failed"
+            return StepStatus(ATTENTION, lines + [what], failed, what)
+        lines.append(f"QA/QC: all {total} checks passed")
     return StepStatus(DONE if mapped else STARTED, lines)
 
 

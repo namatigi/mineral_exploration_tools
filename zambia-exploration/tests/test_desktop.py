@@ -572,3 +572,49 @@ def test_site_map(tmp_path):
     assert m.site_at(QPointF(x0 + 300, -y0)) == "ZS0000004"
     m.on_click(QPointF(x0 + 200, -y0))
     assert m.selected == "ZS0000003" and "skipped" in page.site_info.text()
+
+
+def test_inline_qaqc(tmp_path):
+    """Geochemistry's QA/QC tab, read from qaqc_summary.json: a bar per check and source, the failed checks,
+    and failures marked as something to look at in the sidebar."""
+    from zamex.app import theme
+    from zamex.app.widgets import PassBars
+    from zamex.hub import Hub
+
+    def counts(passed, total):
+        return {"n_checks": total, "n_passed": passed, "n_failed": total - passed,
+                "pass_rate_pct": round(100 * passed / total, 2) if total else None}
+
+    cfg = proj.create_project(tmp_path / "Pilot", "Pilot", (27.6, -12.7, 28.0, -12.3), resolution_m=500)
+    c = Config.load(cfg)
+    Hub(c).write_table(pd.DataFrame({"sample_id": ["ZS0000001", "ZS0000002"]}), "pxrf_samples")
+    qa = c.path("field") / "qa"
+    qa.mkdir(parents=True)
+    summary = {"lab": {"crm": counts(23, 24), "blanks": counts(22, 22), "duplicates": counts(0, 0)},
+               "pxrf_raw": {"crm": counts(3, 24)}}
+    failures = [{"source": "pxrf_raw", "check": "crm", "sample": "ZS0000020", "element": "Cu",
+                 "detail": "OREAS 501d: measured 3,120 ppm, certified 2,400 ppm (130 % recovery)"},
+                {"source": "lab", "check": "crm", "sample": "ZS0000040", "element": "Cu",
+                 "detail": "OREAS 501d: measured 1,800 ppm, certified 2,400 ppm (75 % recovery)"}]
+    saved = {"written_utc": "2026-12-10T12:00:00+00:00", "crm_values": "crm_values.csv", "blank_limit_ppm": 20,
+             "criteria": {"crm": "recovery within ±20 % of the certified value", "blanks": "below 20 ppm",
+                          "duplicates": "HARD at most 20 %"}, "summary": summary, "failures": failures}
+    (qa / "qaqc_summary.json").write_text(json.dumps(saved))
+
+    win = _window(cfg)
+    page = win.pages["Geochemistry"]
+    assert page.qa_bars.cells == {("CRM recovery", "lab"): (23, 24), ("CRM recovery", "pXRF raw"): (3, 24),
+                                  ("Blanks", "lab"): (22, 22)}, "checks with nothing checked are left out"
+    assert page.qa_bars.checks == ["CRM recovery", "Blanks"] and page.qa_bars.sources == ["lab", "pXRF raw"]
+    assert page.geo_tabs.tabText(0) == "QA/QC (22 failed)" and "crm_values.csv" in page.qa_text.text()
+    f = page.qa_failures.model().frame()
+    assert f["source"].tolist() == ["pXRF raw", "lab"] and f["check"].tolist() == ["CRM", "CRM"]
+    assert [PassBars.colour(*r) for r in ((23, 24), (20, 24), (3, 24))] == [theme.OK, theme.WARN, theme.BAD]
+    st = win.step_status["Geochemistry"]
+    assert st.state == "attention" and st.count == 22 and win.nav.items["Geochemistry"][2].text() == "22"
+
+    saved["summary"], saved["failures"] = {"lab": {"crm": counts(24, 24)}}, []
+    (qa / "qaqc_summary.json").write_text(json.dumps(saved))
+    win.refresh_all()
+    assert page.geo_tabs.tabText(0) == "QA/QC ✓" and page.qa_failures.isHidden()
+    assert win.step_status["Geochemistry"].lines[-1] == "QA/QC: all 24 checks passed"
