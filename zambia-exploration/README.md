@@ -46,6 +46,26 @@ zambia-exploration/
 └── tests/              pytest (Rust kernels checked against SciPy/NumPy, end-to-end run)
 ```
 
+## zamex Desktop (no terminal needed)
+
+zamex Desktop is a window over everything below, for geologists and field teams who don't use the command line.
+- **Pages:** a sidebar takes you through Start → Project & data → Prospectivity → Drone survey → Field sampling → Geochemistry.
+- **Buttons:** each button runs the same tested code as the `zamex` commands, in the background, with a live activity log.
+- **Results:** maps and tables appear in the window, and "Open …" buttons open folders, the QField project, the phone form and the QA/QC workbook.
+
+| Page | What you do there |
+|---|---|
+| Start | Run the demo (a synthetic project), create a new project, open a recent one |
+| Project & data | Set the study area and commodity; **Add data file…** copies a map, grid or occurrence list into the project and registers it, asking which column holds what; see what's loaded in the data hub |
+| Prospectivity | Load data → build features → train; model quality, the prospectivity map and the ranked targets |
+| Drone survey | Flight plans per target, **Check flight plans** (the same safety checks as `zamex-gcs`), and a ready-to-copy `zamex-gcs fly` command |
+| Field sampling | Soil-sampling plan, offline basemap download, QField folder, phone form; **Import field records…** lists every problem found |
+| Geochemistry | Import pXRF and lab files, calibrate, QA/QC report, soil anomaly maps (one panel per target) |
+
+Flying a drone is deliberately **not** a button. It stays in a terminal with `zamex-gcs fly`, where you type FLY to confirm and keep the RC transmitter in hand.
+
+Run it from source with `.venv/bin/zamex-desktop`, or `.venv/bin/python -m zamex.app.main`. `zamex-desktop --selftest` checks that the scientific stack works. Projects are saved in `~/Documents/zamex projects/`, and each project folder can also be used with the command line (`zamex … -c <project>/config/project.yaml`).
+
 ## Quick start
 
 You need Python 3.10+ and Rust (`rustup`, https://rustup.rs).
