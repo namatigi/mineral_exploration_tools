@@ -11,7 +11,9 @@ Hub contents written here:
 
 from __future__ import annotations
 
+import json
 import re
+from datetime import datetime, timezone
 from pathlib import Path
 
 import geopandas as gpd
@@ -142,7 +144,47 @@ def run_qaqc(cfg: Config, crm_values_path, blank_limit_ppm: float = 20.0) -> dic
     report = cfg.path("field") / "qa" / "qaqc_report.xlsx"
     report.parent.mkdir(parents=True, exist_ok=True)
     qaqc.write_qaqc_report(report, **{k: v for k, v in tables.items() if len(v)})
-    return {"summary": summary, "report": report, "tables": tables}
+    # The same results for zamex Desktop's QA/QC tab: counts, the criteria, and every failed check.
+    summary_file = report.parent / "qaqc_summary.json"
+    summary_file.write_text(json.dumps({
+        "written_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "crm_values": Path(crm_values_path).name, "blank_limit_ppm": blank_limit_ppm,
+        "criteria": {"crm": "recovery within ±20 % of the certified value",
+                     "blanks": f"below {blank_limit_ppm:g} ppm (major elements not checked)",
+                     "duplicates": "half absolute relative difference (HARD) at most 20 %"},
+        "summary": summary, "failures": qaqc_failures(tables)}, indent=2))
+    return {"summary": summary, "report": report, "summary_file": summary_file, "tables": tables}
+
+
+def qaqc_failures(tables: dict[str, pd.DataFrame], limit: int = 500) -> list[dict]:
+    """Every failed check (at most ``limit``) as {source, check, sample, element, detail}, worst first in each
+    table: CRMs by how far the recovery is from 100 %, blanks and duplicates by value."""
+    def g(v) -> str:
+        return "–" if v is None or (isinstance(v, float) and np.isnan(v)) else f"{v:,.4g}"
+
+    out = []
+    for name, table in tables.items():
+        if not len(table) or "passed" not in table:
+            continue
+        source, check = name.rsplit("_", 1)
+        bad = table[~table["passed"].astype(bool)]
+        if check == "crm":
+            bad = bad.assign(_o=(bad["recovery_pct"] - 100).abs()).sort_values("_o", ascending=False)
+            rows = [{"sample": r.sample_id, "element": r.element,
+                     "detail": f"{r.crm}: measured {g(r.measured_ppm)} ppm, certified {g(r.certified_ppm)} ppm "
+                               f"({g(r.recovery_pct)} % recovery)"} for r in bad.itertuples()]
+        elif check == "blanks":
+            bad = bad.sort_values("measured_ppm", ascending=False)
+            rows = [{"sample": r.sample_id, "element": r.element,
+                     "detail": f"measured {g(r.measured_ppm)} ppm, limit {g(r.limit_ppm)} ppm"}
+                    for r in bad.itertuples()]
+        else:
+            bad = bad.sort_values("hard_pct", ascending=False)
+            rows = [{"sample": f"{r.original_id} / {r.duplicate_id}", "element": r.element,
+                     "detail": f"{g(r.original_ppm)} and {g(r.duplicate_ppm)} ppm: HARD {g(r.hard_pct)} %"}
+                    for r in bad.itertuples()]
+        out += [{"source": source, "check": check, **row} for row in rows]
+    return out[:limit]
 
 
 def soil_geochem(cfg: Config) -> gpd.GeoDataFrame:

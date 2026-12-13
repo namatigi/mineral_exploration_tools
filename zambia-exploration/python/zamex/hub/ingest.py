@@ -12,6 +12,7 @@ import numpy as np
 import pandas as pd
 from shapely.geometry import box
 
+from zamex import progress
 from zamex.config import Config, LayerSpec
 from zamex.grid import Grid
 from zamex.hub.store import Hub, sha256_of
@@ -110,6 +111,7 @@ def ingest_rasters(cfg: Config, grid: Grid, hub: Hub) -> list[str]:
             sha256=sha256_of(src),
         )
         done.append(spec.name)
+        progress.advance(len(done), len(cfg.rasters), "grids loaded")
     return done
 
 

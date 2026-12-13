@@ -60,7 +60,7 @@ def read_field_records(path) -> pd.DataFrame:
     gps_accuracy, collected_at, submission_id."""
     path = Path(path)
     suffix = path.suffix.lower()
-    skipped = 0
+    skipped, skipped_ids = 0, []
     if suffix == ".gpkg":
         layers = set(pyogrio.list_layers(path)[:, 0])
         gdf = gpd.read_file(path, layer="samples" if "samples" in layers else None)
@@ -69,6 +69,8 @@ def read_field_records(path) -> pd.DataFrame:
         if "status" in gdf.columns:  # QField project: only sites marked Collected are samples
             status = gdf["status"].astype(str).str.strip().str.lower()
             skipped = int((status == "skipped").sum())
+            if "sample_id" in gdf.columns:  # which sites, for the Field sampling page's site map
+                skipped_ids = gdf.loc[status == "skipped", "sample_id"].dropna().astype(str).tolist()
             gdf = gdf[status == "collected"]
         ll = gdf.to_crs("EPSG:4326")
         df = pd.DataFrame(gdf.drop(columns="geometry"))
@@ -116,6 +118,7 @@ def read_field_records(path) -> pd.DataFrame:
     df["source_row"] = np.arange(2, len(df) + 2)  # spreadsheet row number, header = 1
     df = df.reset_index(drop=True)
     df.attrs["skipped"] = skipped
+    df.attrs["skipped_ids"] = skipped_ids
     return df
 
 
@@ -242,6 +245,20 @@ def validate_field_records(records: pd.DataFrame, cfg: Config, planned: gpd.GeoD
     return accepted.reset_index(drop=True), issues_df
 
 
+def _record_skipped(hub: Hub, skipped_ids: list[str], source: str, collected: pd.DataFrame) -> None:
+    """Hub table ``skipped_sites``: sites a crew marked Skipped (no access, unsafe). A later import that marks
+    the site again replaces its row; one that collects it removes it."""
+    if not skipped_ids and not hub.has_table("skipped_sites"):
+        return
+    old = hub.read_table("skipped_sites") if hub.has_table("skipped_sites") else \
+        pd.DataFrame(columns=["sample_id", "source_file"])
+    new = pd.DataFrame({"sample_id": skipped_ids, "source_file": source})
+    table = pd.concat([old[~old["sample_id"].isin(new["sample_id"])], new], ignore_index=True)
+    if len(collected):
+        table = table[~table["sample_id"].isin(collected["sample_id"].astype(str))]
+    hub.write_table(table.reset_index(drop=True), "skipped_sites")
+
+
 def ingest_field_records(cfg: Config, path) -> dict:
     """Validate an export and merge accepted samples into the hub layer ``soil_samples``."""
     path = Path(path)
@@ -262,6 +279,8 @@ def ingest_field_records(cfg: Config, path) -> dict:
         stored = hub.write_vector(merged, "soil_samples")
         hub.register(name="soil_samples", kind="vector", source_path=str(path), stored_as=stored, crs=cfg.crs,
                      summary=f"{len(merged)} field samples", source="field records", sha256=sha256_of(path))
+
+    _record_skipped(hub, records.attrs.get("skipped_ids", []), path.name, merged)
 
     qa_dir = cfg.path("field") / "qa"
     qa_dir.mkdir(parents=True, exist_ok=True)

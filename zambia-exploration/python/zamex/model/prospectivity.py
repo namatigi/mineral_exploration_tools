@@ -23,9 +23,11 @@ from scipy.stats import rankdata
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.metrics import roc_auc_score
 
+from zamex import progress
 from zamex.config import Config, ModelSettings
 from zamex.features import FeatureStack
 from zamex.hub import Hub
+from zamex.model.history import previous_report, record_run
 from zamex.model.labels import positive_mask
 from zamex.model.spatial_cv import assign_folds, block_ids
 from zamex.model.targets import extract_targets
@@ -96,6 +98,7 @@ def pu_bagging(X: np.ndarray, y: np.ndarray, ms: ModelSettings, rng: np.random.G
         cnt[use] += 1
         all_sums += p
         importances.append(getattr(clf, "feature_importances_", np.full(X.shape[1], np.nan)))
+        progress.advance(len(importances), ms.n_bags, "bagging rounds")
     safe = np.maximum(cnt, 1)
     mean = np.where(cnt > 0, sums / safe, all_sums / ms.n_bags)
     var = np.where(cnt > 1, sq / safe - (sums / safe) ** 2, 0.0)
@@ -116,8 +119,9 @@ def cross_validate(X: np.ndarray, y: np.ndarray, folds: np.ndarray, ms: ModelSet
         if y[tr].sum() == 0 or y[te].sum() == 0 or (y[te] == 0).sum() == 0:
             per_fold.append({"fold": f, "skipped": "fold lacks positives or unlabeled cells"})
             continue
-        res = pu_bagging(X[tr], y[tr], ms, rng, X_pred=X[te],
-                         reliable=None if reliable is None else reliable[tr])
+        with progress.stage(f"cross-validation fold {f + 1} of {ms.n_folds}", f + 1, ms.n_folds + 1):
+            res = pu_bagging(X[tr], y[tr], ms, rng, X_pred=X[te],
+                             reliable=None if reliable is None else reliable[tr])
         ranks[te] = percentile_rank(res.score)
         per_fold.append({
             "fold": f, "test_cells": int(te.sum()), "test_positive_cells": int(y[te].sum()),
@@ -143,6 +147,7 @@ def run_model(cfg: Config, stack: FeatureStack | None = None, hub: Hub | None = 
     hub = hub or Hub(cfg)
     out_dir = cfg.path("outputs")
     out_dir.mkdir(parents=True, exist_ok=True)
+    previous = previous_report(out_dir)  # a model trained before runs were recorded becomes run 1
     stack = stack or FeatureStack.load(out_dir / "features.tif")
     grid, ms = stack.grid, cfg.model
     rng = np.random.default_rng(ms.random_state)
@@ -169,7 +174,8 @@ def run_model(cfg: Config, stack: FeatureStack | None = None, hub: Hub | None = 
 
     folds = assign_folds(block_ids(grid, ms.block_size_m).ravel()[valid], y, ms.n_folds, rng)
     cv = cross_validate(X, y, folds, ms, rng, reliable)
-    final = pu_bagging(X, y, ms, rng, reliable=reliable)
+    with progress.stage("final model", ms.n_folds + 1, ms.n_folds + 1):
+        final = pu_bagging(X, y, ms, rng, reliable=reliable)
 
     def to_map(v: np.ndarray) -> np.ndarray:
         m = np.full(grid.height * grid.width, np.nan)
@@ -206,6 +212,11 @@ def run_model(cfg: Config, stack: FeatureStack | None = None, hub: Hub | None = 
         "reliable_negative_cells": int(reliable.sum()) if reliable is not None else 0,
         "occurrences": int(len(occ)),
         "features": stack.names,
+        "settings": {  # what this model was trained with (zamex Desktop compares them with the current options)
+            "algorithm": ms.algorithm, "n_bags": ms.n_bags, "n_estimators": ms.n_estimators,
+            "extra_positive_layers": list(ms.extra_positive_layers),
+            "reliable_negative_layers": list(ms.reliable_negative_layers),
+        },
         "top_features": importance.head(5)["feature"].tolist(),
         "cross_validation": cv,
         "targets": {
@@ -218,5 +229,6 @@ def run_model(cfg: Config, stack: FeatureStack | None = None, hub: Hub | None = 
             "feature_importance": str(out_dir / "feature_importance.csv"), "map": str(png),
         },
     }
+    report["run"] = record_run(out_dir, report, previous)  # model_runs.jsonl: every run, for comparing them
     (out_dir / "model_report.json").write_text(json.dumps(report, indent=2))
     return report

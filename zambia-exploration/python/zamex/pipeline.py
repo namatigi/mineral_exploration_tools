@@ -7,6 +7,7 @@ import pandas as pd
 import geopandas as gpd
 from pyproj import Transformer
 
+from zamex import progress
 from zamex.config import Config
 from zamex.features import FeatureStack, build_feature_stack
 from zamex.grid import Grid
@@ -23,12 +24,17 @@ def run_features(cfg: Config) -> FeatureStack:
 
 
 def run_all(cfg: Config, plan: bool = True) -> dict:
-    result = {"ingest": ingest_all(cfg)}
-    stack = run_features(cfg)
+    n = 4 if plan else 3
+    with progress.stage("Load data", 1, n):
+        result = {"ingest": ingest_all(cfg)}
+    with progress.stage("Build features", 2, n):
+        stack = run_features(cfg)
     result["features"] = stack.names
-    result["model"] = run_model(cfg, stack=stack)
+    with progress.stage("Train the model", 3, n):
+        result["model"] = run_model(cfg, stack=stack)
     if plan and result["model"]["targets"]["count"]:
-        result["missions"] = plan_missions(cfg)
+        with progress.stage("Plan drone surveys", 4, n):
+            result["missions"] = plan_missions(cfg)
     return result
 
 

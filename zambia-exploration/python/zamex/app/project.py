@@ -176,6 +176,33 @@ def add_data_file(cfg_path: Path, src: Path, kind_label: str, name: str | None =
     return layer_name
 
 
+def register_rasters(cfg_path: Path, paths, source: str, licence: str = "") -> list[str]:
+    """Add grids that are already inside the project (written by zamex, e.g. the Sentinel-2 indices)
+    to the model's input layers, without copying them. A layer with the same name is replaced.
+    Returns the layer names."""
+    cfg_path = Path(cfg_path)
+    raw = read_config(cfg_path)
+    root = (cfg_path.parent / raw.get("root", "..")).resolve()
+    layers = raw.get("layers") or {}
+    rasters = list(layers.get("rasters") or [])
+    names = []
+    for path in paths:
+        path = Path(path).resolve()
+        try:
+            rel = path.relative_to(root).as_posix()
+        except ValueError:
+            raise ValueError(f"{path} is not inside the project folder {root}") from None
+        name = slug(path.stem)
+        rasters = [r for r in rasters if r.get("name") != name]
+        spec = {"name": name, "path": rel, "source": source, "licence": licence}
+        rasters.append({k: v for k, v in spec.items() if v})
+        names.append(name)
+    layers["rasters"] = rasters
+    raw["layers"] = layers
+    write_config(cfg_path, raw)
+    return names
+
+
 def _add_line_data(cfg_path: Path, src: Path, sub: str, layer_name: str, extra: dict, channel: str | None,
                    crs: str | None, x_col: str | None, y_col: str | None) -> str:
     """Grid one channel of Geosoft XYZ line data into the project and add the grid as a raster layer."""
@@ -219,6 +246,32 @@ def _add_line_data(cfg_path: Path, src: Path, sub: str, layer_name: str, extra: 
     layers["rasters"] = rasters
     write_config(cfg_path, raw)
     return layer_name
+
+
+def display_name(cfg_path) -> str:
+    """A project's name as the user wrote it, else its folder's name."""
+    try:
+        return (read_config(cfg_path).get("project") or {}).get("description") or project_root(cfg_path).name
+    except Exception:  # noqa: BLE001
+        return Path(cfg_path).parents[1].name
+
+
+def display_names(cfg_paths) -> list[str]:
+    """Names for a list of projects; two with the same name are told apart by as much of the path to their
+    folders as it takes (``Solwezi pilot (shots6/work)``)."""
+    names = [display_name(p) for p in cfg_paths]
+    parents = [project_root(p).parent.parts for p in cfg_paths]
+    out = []
+    for name, parts in zip(names, parents):
+        same = [q for m, q in zip(names, parents) if m == name]
+        if len(same) == 1:
+            out.append(name)
+            continue
+        depth = 1
+        while depth < 4 and len({q[-depth:] for q in same}) < len(same):
+            depth += 1
+        out.append(f"{name} ({'/'.join(parts[-depth:])})")
+    return out
 
 
 def layer_rows(cfg_path: Path) -> list[dict]:

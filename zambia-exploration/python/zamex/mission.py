@@ -22,6 +22,7 @@ from pyproj import Transformer
 from shapely.geometry import LineString, MultiPoint, box
 
 from zamex import kernels
+from zamex import progress
 from zamex.config import Config
 from zamex.model.targets import load_targets
 
@@ -98,7 +99,8 @@ def plan_missions(cfg: Config, home_lonlat: tuple[float, float] | None = None,
     fence = list(box(*cfg.grid().bounds).buffer(slack, join_style="mitre").exterior.coords)
 
     summary, sortie_lines = [], []
-    for t in targets.itertuples():
+    for k, t in enumerate(targets.itertuples()):
+        progress.advance(k, len(targets), "targets planned")
         area = t.geometry.buffer(s.target_margin_m)
         if area.geom_type != "Polygon":
             area = area.convex_hull

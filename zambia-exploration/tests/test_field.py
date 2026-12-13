@@ -1,6 +1,8 @@
 """Stage 2: sampling plan, field-record validation, anomalies, model feedback,
 and a whole synthetic field season end to end."""
 
+from pathlib import Path
+
 import geopandas as gpd
 import numpy as np
 import pandas as pd
@@ -107,7 +109,12 @@ def test_qfield_project_and_crew_edits(season, tmp_path):
 
     # Crew edits in QField: three sites collected, one skipped, the rest untouched.
     q = gpd.read_file(proj.parent / "samples.gpkg", layer="samples")
-    q = q[q["qc_type"] == "routine"].head(6).copy()
+    hub = Hub(cfg)
+    done = set(hub.read_vector("soil_samples")["sample_id"]) if hub.has_vector("soil_samples") else set()
+    routine = q[q["qc_type"] == "routine"]
+    fresh = routine[~routine["sample_id"].isin(done)].head(1)  # the site to skip: one no crew has sampled yet
+    rest = routine.drop(fresh.index).head(5)
+    q = pd.concat([rest.iloc[:3], fresh, rest.iloc[3:]]).copy()
     q["status"] = ["collected", "collected", "collected", "skipped", "planned", "planned"]
     filled = {"sample_type": "soil", "collector": "M. Banda", "horizon": "B", "depth_cm": 30, "munsell": "7.5YR 5/6",
               "sieve_fraction": "lt180um", "gps_accuracy_m": 4.0, "collected_at": "2026-06-01 09:15:00"}
@@ -121,6 +128,7 @@ def test_qfield_project_and_crew_edits(season, tmp_path):
 
     rec = read_field_records(path)
     assert len(rec) == 3 and rec.attrs["skipped"] == 1
+    assert rec.attrs["skipped_ids"] == [q["sample_id"].iloc[3]]
     assert list(rec["contamination"]) == ["none", "road village", "none"]
     np.testing.assert_allclose(rec["gps_latitude"], q.loc[q["status"] == "collected", "gps_lat"])
 
@@ -130,6 +138,20 @@ def test_qfield_project_and_crew_edits(season, tmp_path):
     assert len(accepted) == 3, issues
     assert accepted["distance_from_plan_m"].between(4, 7).all()
     assert accepted["contamination_flag"].tolist() == [False, True, False]
+
+    # The import keeps which site was skipped (for the site map); collecting it later removes it again.
+    from zamex.field.ingest import ingest_field_records
+
+    skipped_id = q["sample_id"].iloc[3]
+    ingest_field_records(cfg, path)
+    assert Hub(cfg).read_table("skipped_sites")["sample_id"].tolist() == [skipped_id]
+    day2 = q["sample_id"] == skipped_id
+    q.loc[day2, ["status", *filled, "contamination"]] = ["collected", *filled.values(), "{none}"]
+    q.loc[q["sample_id"] == skipped_id, ["gps_lat", "gps_lon"]] = q.loc[q["sample_id"] == skipped_id,
+                                                                     ["planned_lat", "planned_lon"]].to_numpy()
+    q.to_file(tmp_path / "samples_day2.gpkg", layer="samples", driver="GPKG")
+    ingest_field_records(cfg, tmp_path / "samples_day2.gpkg")
+    assert Hub(cfg).read_table("skipped_sites").empty
 
 
 def test_anomaly_statistics_are_robust():
@@ -164,11 +186,19 @@ def test_full_season_and_model_feedback(season):
     assert cal["r2"] > 0.9 and 0.95 < cal["slope"] < 1.05
     assert abs(cal["intercept"] - np.log10(1 / 1.3)) < 0.05
 
-    q = run_qaqc(cfg, c["crm_values"])["summary"]
+    result = run_qaqc(cfg, c["crm_values"])
+    q = result["summary"]
     # Raw pXRF fails the +/-20 % CRM check (reads 30 % high); calibrated and lab results pass.
     assert q["pxrf_raw"]["crm"]["pass_rate_pct"] < 20, q
     assert q["pxrf_calibrated"]["crm"]["pass_rate_pct"] >= 90 and q["lab"]["crm"]["pass_rate_pct"] >= 90, q
     assert q["pxrf_calibrated"]["duplicates"]["n_checks"] > 0
+    # ... and the same results are saved for the desktop app, with every failed check spelled out
+    import json
+
+    saved = json.loads(result["summary_file"].read_text())
+    assert saved["summary"] == q and saved["crm_values"] == Path(c["crm_values"]).name
+    raw_crm = [f for f in saved["failures"] if (f["source"], f["check"]) == ("pxrf_raw", "crm")]
+    assert len(raw_crm) == q["pxrf_raw"]["crm"]["n_failed"] and "% recovery" in raw_crm[0]["detail"]
 
     a = soil_anomalies(cfg)
     assert a["anomalies"] > 0 and a["map"].exists()

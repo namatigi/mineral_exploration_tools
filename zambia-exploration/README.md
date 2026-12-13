@@ -50,18 +50,22 @@ zambia-exploration/
 ## zamex Desktop (no terminal needed)
 
 zamex Desktop is a window over everything below, for geologists and field teams who don't use the command line.
-- **Pages:** a sidebar takes you through Start → Project & data → Prospectivity → Drone survey → Field sampling → Geochemistry.
-- **Buttons:** each button runs the same tested code as the `zamex` commands, in the background, with a live activity log.
+- **Pages:** a sidebar takes you through Start → Project & data → Prospectivity → Drone survey → Drone data → Field sampling → Geochemistry.
+- **Projects:** the project's name at the top of the window opens a menu of recent projects, *Open project…* (Ctrl/⌘+O), *New project…* (Ctrl/⌘+N) and the demo.
+- **Buttons:** each button runs the same tested code as the `zamex` commands, in the background, with a live activity log. The status bar shows how far a long step has got (data loading, features, each cross-validation fold and bagging round, flight planning, the demos) and the time so far. **Cancel** stops the task at its next step; training writes its results only at the end, so a cancelled training leaves the last model as it was.
 - **Results:** maps and tables appear in the window, and "Open …" buttons open folders, the QField project, the phone form and the QA/QC workbook.
 
 | Page | What you do there |
 |---|---|
 | Start | Run the demo (a synthetic project), create a new project, open a recent one |
-| Project & data | Set the study area and commodity; **Add data file…** copies a map, grid or occurrence list into the project and registers it, asking which column holds what. It also takes Geosoft grids (`.grd`, `.gxf`) and grids Geosoft XYZ line data. See what's loaded in the data hub |
-| Prospectivity | Load data → build features → train; model quality, the prospectivity map and the ranked targets |
-| Drone survey | Flight plans per target, **Check flight plans** (the same safety checks as `zamex-gcs`), and a ready-to-copy `zamex-gcs fly` command |
-| Field sampling | Soil-sampling plan, offline basemap download, QField folder, phone form; **Import field records…** lists every problem found |
-| Geochemistry | Import pXRF and lab files, calibrate, QA/QC report, soil anomaly maps (one panel per target) |
+| Project & data | Set the study area and commodity; **Add data file…** copies a map, grid or occurrence list into the project and registers it, asking which column holds what. It also takes Geosoft grids (`.grd`, `.gxf`) and grids Geosoft XYZ line data. See what's loaded in the data hub. **Sentinel-2:** **Start Earth Engine export** (`s2-export`) and **Compute indices from download…** (`s2-indices`), which also adds iron oxide, clay/hydroxyl and NDVI to the data layers. **Coverage:** how much of the study area each grid and map covers (the model learns only where a layer has data), the known occurrences of the commodity inside it, and the faults; click a layer to see its footprint |
+| Prospectivity | Load data → build features → train. **Model options:** random forest or XGBoost (offered only when installed with `pip install '.[xgboost]'`; the installers leave it out), the number of bagging rounds, and **Learn from soil anomalies**. Model quality, what the model was trained with (and a note when the options have changed since), and the ranked targets. **Interactive map:** drag to pan, scroll to zoom; switch between score, uncertainty and percentile; show or hide targets, known occurrences, faults and soil anomalies. Click a target (or its row) for its area, score and uncertainty, and to plan a drone survey or soil sampling over it. Earlier plans are kept, but a soil plan is only redone after asking, because its sample IDs would be numbered again. Plans made before the last training are marked as out of date |
+| Drone survey | Flight plans per target, **Check flight plans** (the same safety checks as `zamex-gcs`), and a ready-to-copy `zamex-gcs fly` command. The **Checks** column shows each target's result (✓ 4/4, ✖ 3/4, or out of date once a plan changes); a failing plan is named with the reason, and Drone survey shows a count in the sidebar |
+| Drone data | **Import flight logs…** (`ingest-flight`) and **Grid a sensor survey…** (`grid-drone`, asking which column to grid); the flights, flights logged per target against the plans, and each gridded survey's map |
+| Field sampling | Soil-sampling plan, offline basemap download, QField folder, phone form; **Import field records…** lists every problem found. **Site map:** every sample site of a target, grey when planned, green when collected, red when skipped, with an amber or red ring where the latest import flagged or rejected its record; click a problem to find its site, or a site for its details |
+| Geochemistry | Import pXRF and lab files, calibrate, QA/QC report, soil anomaly maps (one panel per target). **QA/QC tab:** pass rates of the CRM, blank and duplicate checks for lab, calibrated and raw pXRF results (green at 95 % or more, amber from 80 %, red below) and every failed check, worst first; failed checks also show as a count on Geochemistry in the sidebar |
+
+The installers leave out the Earth Engine library, so there the export button explains how to export from the command line or the Earth Engine Code Editor instead; computing the indices from the downloaded GeoTIFF works everywhere. A gridded drone survey is not added to the model automatically: it covers only the surveyed targets, so the model could learn where the drone flew rather than the geology. Add one by hand with **Add data file…** if you want it.
 
 Flying a drone is deliberately **not** a button. It stays in a terminal with `zamex-gcs fly`, where you type FLY to confirm and keep the RC transmitter in hand.
 
@@ -99,6 +103,7 @@ The demo generates a fake Copperbelt-style area and runs the whole pipeline. Onl
 | `prospectivity.png` | quick-look map with targets and known occurrences |
 | `targets.gpkg` | ranked target polygons; status is "new target" or "known occurrence" |
 | `feature_importance.csv`, `model_report.json` | what drove the model, and the cross-validation metrics |
+| `model_runs.jsonl` | one line per training run (inputs, options, AUC, capture, targets), so runs can be compared; zamex Desktop shows it as the run history |
 | `missions/*.waypoints` | drone survey sorties (QGC WPL 110) for QGroundControl / Mission Planner |
 | `missions/survey_plan.gpkg`, `mission_summary.csv` | sorties as lines for QGIS; line-km and flight time per target |
 
@@ -257,7 +262,7 @@ The check writes three things:
 The environment path must contain no spaces, which is why it lives in `~/.zamex`.
 
 
-**Field-record validation** (`field-ingest`) writes `data/field/qa/<file>_issues.csv`.
+**Field-record validation** (`field-ingest`) writes `data/field/qa/<file>_issues.csv`. Sites a crew marks *Skipped* in QField are kept in the hub table `skipped_sites` until a later import collects them.
 - **Rejected:**
   - a bad or mistyped sample ID;
   - the same ID submitted twice;
@@ -282,8 +287,10 @@ The environment path must contain no spaces, which is why it lives in `~/.zamex`
 - **Blanks:** below a limit.
 - **Field duplicates:** half absolute relative difference at most 20 %.
 
+`qaqc` also writes `qaqc_summary.json` next to the report: the counts, the criteria and every failed check, which zamex Desktop shows on the Geochemistry page.
+
 **Anomalies and the model.** The soil map uses the Rust IDW gridding. The anomaly threshold is median + k × MAD (median absolute deviation) on log10 values, so a few very high values can't inflate the background. The results go to two hub layers:
-- **`soil_anomalies`:** add it to `model.extra_positive_layers` and retrain (`zamex train`) to teach the model what was found on the ground.
+- **`soil_anomalies`:** add it to `model.extra_positive_layers` and retrain (`zamex train`) to teach the model what was found on the ground. In zamex Desktop, tick **Learn from soil anomalies** on the Prospectivity page and train again.
 - **`soil_barren`:** background sites with no anomaly nearby. They can be used as `model.reliable_negative_layers`, but only with care: a quiet surface doesn't rule out a deposit under deep cover, as in much of the Copperbelt, so this is off by default.
 
 ## Stage 3: flying the plans with `zamex-gcs`
@@ -303,6 +310,8 @@ On Linux, the serial-port support for telemetry radios needs `libudev-dev`. With
    ```bash
    zamex-gcs check --plan missions/T014_sortie01.waypoints --fence missions/T014_fence.csv
    ```
+
+   Add `--json` for one machine-readable line instead of the report (zamex Desktop's Drone survey page uses it).
 
    It rejects:
    - unknown commands, or altitude frames other than "relative to launch" or "terrain"
