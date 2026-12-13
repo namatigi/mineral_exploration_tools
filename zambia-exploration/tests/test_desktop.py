@@ -70,7 +70,7 @@ def test_window_runs_the_demo_and_shows_results(tmp_path):
     assert "cross-validation AUC" in pros.metrics.text()
     assert pros.targets.model().rowCount() > 0
     assert win.pages["Drone survey"].missions.model().rowCount() == 1
-    assert win.save_screenshots(tmp_path / "shots") == 0 and len(list((tmp_path / "shots").glob("*.png"))) == 6
+    assert win.save_screenshots(tmp_path / "shots") == 0 and len(list((tmp_path / "shots").glob("*.png"))) == 7
 
 
 def test_bundled_templates_match_the_cli_configs():
@@ -115,3 +115,160 @@ def test_window_survives_a_project_folder_it_may_not_read(tmp_path, monkeypatch)
         win.close()
     finally:
         (tmp_path / "Locked").chmod(0o755)
+
+
+# ---- Sentinel-2 card (Project & data) and the Drone data page --------------------------------------------------
+def _window(cfg):
+    from PySide6.QtWidgets import QApplication
+
+    from zamex.app.window import MainWindow
+
+    app = QApplication.instance() or QApplication([])
+    app.setOrganizationName("zamex-test")
+    return MainWindow(project=cfg)
+
+
+class _Box:
+    """Records message boxes instead of opening modal dialogs (they would block a headless test)."""
+
+    StandardButton = type("StandardButton", (), {"Yes": 1, "No": 0})
+
+    def __init__(self, answer=0):
+        self.shown, self.answer = [], answer
+
+    def warning(self, _parent, _title, text):
+        self.shown.append(text)
+
+    information = warning
+
+    def question(self, _parent, _title, text):
+        self.shown.append(text)
+        return self.answer
+
+
+def test_register_rasters_only_inside_the_project(tmp_path):
+    cfg = proj.create_project(tmp_path / "Pilot", "Pilot", (27.6, -12.7, 28.0, -12.3), resolution_m=500)
+    sat = tmp_path / "Pilot" / "data" / "raw" / "satellite"
+    for name in ("iron_oxide", "ndvi"):
+        (sat / f"{name}.tif").write_bytes(b"")
+    names = proj.register_rasters(cfg, [sat / "iron_oxide.tif", sat / "ndvi.tif"], "test", "open")
+    assert names == ["iron_oxide", "ndvi"]
+    assert proj.register_rasters(cfg, [sat / "ndvi.tif"], "again") == ["ndvi"]  # replaced, not doubled
+    c = Config.load(cfg)
+    assert [(r.name, r.path, r.source) for r in c.rasters] == [
+        ("iron_oxide", "data/raw/satellite/iron_oxide.tif", "test"), ("ndvi", "data/raw/satellite/ndvi.tif", "again")]
+    assert c.rasters[0].licence == "open"
+    with pytest.raises(ValueError, match="not inside the project"):
+        proj.register_rasters(cfg, [tmp_path / "elsewhere.tif"], "test")
+
+
+def test_sentinel2_indices_from_the_project_page(tmp_path, monkeypatch):
+    from zamex.app import pages
+
+    cfg = proj.create_project(tmp_path / "Pilot", "Pilot", (27.6, -12.7, 28.0, -12.3), resolution_m=500)
+    grid = Config.load(cfg).grid()
+    tif = tmp_path / "download" / "pilot_s2_alteration.tif"
+    tif.parent.mkdir()
+    rng = np.random.default_rng(1)
+    with rasterio.open(tif, "w", driver="GTiff", width=grid.width, height=grid.height, count=6, dtype="float32",
+                       crs=grid.crs, transform=grid.transform) as d:
+        for i, band in enumerate(["B2", "B3", "B4", "B8", "B11", "B12"], start=1):
+            d.write(rng.uniform(0.05, 0.4, (grid.height, grid.width)).astype("float32"), i)
+            d.set_band_description(i, band)
+
+    win = _window(cfg)
+    page = win.pages["Project & data"]
+    page.compute_indices(tif)
+    win.wait()
+    assert "Compute Sentinel-2 indices: done" in win.console.toPlainText(), win.console.toPlainText()[-1500:]
+    c = Config.load(cfg)
+    assert {r.name for r in c.rasters} == set(pages.S2_INDICES)
+    assert all(r.licence == "Copernicus open licence" for r in c.rasters)
+    assert {r["status"] for r in proj.layer_rows(cfg)} == {"found"}
+    assert "iron_oxide, clay_hydroxyl, ndvi" in page.s2_status.text()
+
+    box = _Box()
+    monkeypatch.setattr(pages, "QMessageBox", box)
+    page.gee_project.setText("my-ee-project")
+    page.s2_start.setText("2025-09-30")  # after the end date: refused
+    page.save()
+    assert box.shown and Config.load(cfg).satellite["gee_project"] == "your-gcp-project"
+    page.s2_start.setText("2025-06-01")
+    page.save()
+    assert Config.load(cfg).satellite["gee_project"] == "my-ee-project"
+    assert Config.load(cfg).satellite["start_date"] == "2025-06-01"
+
+
+def test_earth_engine_export_is_explained_not_run_when_missing(tmp_path, monkeypatch):
+    from zamex.app import pages
+
+    cfg = proj.create_project(tmp_path / "Pilot", "Pilot", (27.6, -12.7, 28.0, -12.3), resolution_m=500)
+    win = _window(cfg)
+    box = _Box()
+    monkeypatch.setattr(pages, "QMessageBox", box)
+    monkeypatch.setattr(pages, "earth_engine_available", lambda: False)
+    win.pages["Project & data"].export_s2()
+    assert win._job is None and "not part of this installation" in box.shown[0]
+
+    monkeypatch.setattr(pages, "earth_engine_available", lambda: True)
+    win.pages["Project & data"].gee_project.setText("my-ee-project")
+    win.pages["Project & data"].export_s2()  # the user answers No to "send the area to Google?"
+    assert win._job is None and "sent to Google" in box.shown[-1]
+
+
+def _flight_log(cfg, path, x_off=0.0):
+    from pyproj import Transformer
+
+    to_ll = Transformer.from_crs(cfg.crs, "EPSG:4326", always_xy=True)
+    x0, y0 = Transformer.from_crs("EPSG:4326", cfg.crs, always_xy=True).transform(27.85, -12.55)
+    n = 120
+    lon, lat = to_ll.transform(x0 + x_off + np.linspace(0, 500, n), np.full(n, y0))
+    pd.DataFrame({"utc_s": 1_765_600_000 + np.arange(n), "lat": lat, "lon": lon, "rel_alt_m": 40.0, "armed": 1,
+                  "battery_pct": np.linspace(95, 60, n).round()}).to_csv(path, index=False)
+    return path
+
+
+def test_drone_data_page_imports_flights_and_grids_a_survey(tmp_path):
+    from pyproj import Transformer
+
+    from zamex.app.pages import GridSurveyDialog, flight_coverage
+
+    cfg = proj.create_project(tmp_path / "Pilot", "Pilot", (27.6, -12.7, 28.0, -12.3), resolution_m=500)
+    c = Config.load(cfg)
+    missions = c.path("missions")
+    missions.mkdir(parents=True)
+    plans = pd.DataFrame({"target_id": ["T001", "T002"], "sorties": [2, 1]})
+    plans.to_csv(missions / "mission_summary.csv", index=False)
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    a = _flight_log(c, logs / "T001_sortie01.flight-20261128T081200.csv")
+    b = _flight_log(c, logs / "T001_sortie01.flight-20261128T093000.csv", 50)  # the same plan flown again
+
+    win = _window(cfg)
+    page = win.pages["Drone data"]
+    page.ingest_logs([a, b])
+    win.wait()
+    assert "Import flight logs: done" in win.console.toPlainText(), win.console.toPlainText()[-1500:]
+    assert page.flights.model().rowCount() == 2
+    cov = page.coverage.model().frame().set_index("target_id")
+    assert cov.loc["T001", ["flight_plans", "plans_flown", "logs"]].tolist() == [2, 1, 2]
+    assert cov.loc["T002", "logs"] == 0 and cov.loc["T001", "km_flown"] == pytest.approx(1.0, abs=0.02)
+    assert flight_coverage(None, None) is None
+
+    to_ll = Transformer.from_crs(c.crs, "EPSG:4326", always_xy=True)
+    x0, y0 = Transformer.from_crs("EPSG:4326", c.crs, always_xy=True).transform(27.85, -12.55)
+    xs, ys = np.meshgrid(np.arange(0, 600, 50.0), np.arange(0, 600, 5.0))
+    lon, lat = to_ll.transform(xs.ravel() + x0, ys.ravel() + y0)
+    survey = tmp_path / "T001_mag.csv"
+    pd.DataFrame({"utc_s": np.arange(lon.size), "longitude": lon, "latitude": lat, "rel_alt_m": 40.0,
+                  "mag_nT": 33000 + 0.01 * xs.ravel()}).to_csv(survey, index=False)
+
+    dlg = GridSurveyDialog(page, survey, c.survey.line_spacing_m)
+    assert dlg.options() == {"value_col": "mag_nT", "lon_col": "longitude", "lat_col": "latitude", "cell_m": 5.0,
+                             "radius_m": None, "name": None}
+    page.grid_survey(survey, **{**dlg.options(), "cell_m": 10.0})
+    win.wait()
+    assert "done" in win.console.toPlainText().splitlines()[-1], win.console.toPlainText()[-1500:]
+    assert page.grids.model().rowCount() == 1
+    assert page.grids.model().frame()["name"].iloc[0] == "drone_mag_nT_T001_mag"
+    assert page.map._pix is not None, "the quick-look map is shown"

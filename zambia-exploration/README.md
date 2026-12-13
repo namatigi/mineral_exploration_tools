@@ -49,18 +49,21 @@ zambia-exploration/
 ## zamex Desktop (no terminal needed)
 
 zamex Desktop is a window over everything below, for geologists and field teams who don't use the command line.
-- **Pages:** a sidebar takes you through Start → Project & data → Prospectivity → Drone survey → Field sampling → Geochemistry.
+- **Pages:** a sidebar takes you through Start → Project & data → Prospectivity → Drone survey → Drone data → Field sampling → Geochemistry.
 - **Buttons:** each button runs the same tested code as the `zamex` commands, in the background, with a live activity log.
 - **Results:** maps and tables appear in the window, and "Open …" buttons open folders, the QField project, the phone form and the QA/QC workbook.
 
 | Page | What you do there |
 |---|---|
 | Start | Run the demo (a synthetic project), create a new project, open a recent one |
-| Project & data | Set the study area and commodity; **Add data file…** copies a map, grid or occurrence list into the project and registers it, asking which column holds what; see what's loaded in the data hub |
+| Project & data | Set the study area and commodity; **Add data file…** copies a map, grid or occurrence list into the project and registers it, asking which column holds what; see what's loaded in the data hub. **Sentinel-2:** **Start Earth Engine export** (`s2-export`) and **Compute indices from download…** (`s2-indices`), which also adds iron oxide, clay/hydroxyl and NDVI to the data layers |
 | Prospectivity | Load data → build features → train; model quality, the prospectivity map and the ranked targets |
 | Drone survey | Flight plans per target, **Check flight plans** (the same safety checks as `zamex-gcs`), and a ready-to-copy `zamex-gcs fly` command |
+| Drone data | **Import flight logs…** (`ingest-flight`) and **Grid a sensor survey…** (`grid-drone`, asking which column to grid); the flights, flights logged per target against the plans, and each gridded survey's map |
 | Field sampling | Soil-sampling plan, offline basemap download, QField folder, phone form; **Import field records…** lists every problem found |
 | Geochemistry | Import pXRF and lab files, calibrate, QA/QC report, soil anomaly maps (one panel per target) |
+
+The installers leave out the Earth Engine library, so there the export button explains how to export from the command line or the Earth Engine Code Editor instead; computing the indices from the downloaded GeoTIFF works everywhere. A gridded drone survey is not added to the model automatically: it covers only the surveyed targets, so the model could learn where the drone flew rather than the geology. Add one by hand with **Add data file…** if you want it.
 
 Flying a drone is deliberately **not** a button. It stays in a terminal with `zamex-gcs fly`, where you type FLY to confirm and keep the RC transmitter in hand.
 

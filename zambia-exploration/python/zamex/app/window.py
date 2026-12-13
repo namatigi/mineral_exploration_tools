@@ -30,12 +30,21 @@ from PySide6.QtWidgets import (
 )
 
 from zamex.app import project as proj
-from zamex.app.pages import DronePage, FieldPage, GeochemPage, ProjectPage, ProspectivityPage, StartPage
+from zamex.app.pages import (
+    DroneDataPage,
+    DronePage,
+    FieldPage,
+    GeochemPage,
+    ProjectPage,
+    ProspectivityPage,
+    StartPage,
+)
 from zamex.app.resources import APP_NAME, access_hint, can_see, default_projects_dir
 from zamex.app.widgets import Job
 
 PAGES = [("Start", StartPage), ("Project & data", ProjectPage), ("Prospectivity", ProspectivityPage),
-         ("Drone survey", DronePage), ("Field sampling", FieldPage), ("Geochemistry", GeochemPage)]
+         ("Drone survey", DronePage), ("Drone data", DroneDataPage), ("Field sampling", FieldPage),
+         ("Geochemistry", GeochemPage)]
 
 
 class MainWindow(QMainWindow):

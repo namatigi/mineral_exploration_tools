@@ -149,6 +149,33 @@ def add_data_file(cfg_path: Path, src: Path, kind_label: str, name: str | None =
     return layer_name
 
 
+def register_rasters(cfg_path: Path, paths, source: str, licence: str = "") -> list[str]:
+    """Add grids that are already inside the project (written by zamex, e.g. the Sentinel-2 indices)
+    to the model's input layers, without copying them. A layer with the same name is replaced.
+    Returns the layer names."""
+    cfg_path = Path(cfg_path)
+    raw = read_config(cfg_path)
+    root = (cfg_path.parent / raw.get("root", "..")).resolve()
+    layers = raw.get("layers") or {}
+    rasters = list(layers.get("rasters") or [])
+    names = []
+    for path in paths:
+        path = Path(path).resolve()
+        try:
+            rel = path.relative_to(root).as_posix()
+        except ValueError:
+            raise ValueError(f"{path} is not inside the project folder {root}") from None
+        name = slug(path.stem)
+        rasters = [r for r in rasters if r.get("name") != name]
+        spec = {"name": name, "path": rel, "source": source, "licence": licence}
+        rasters.append({k: v for k, v in spec.items() if v})
+        names.append(name)
+    layers["rasters"] = rasters
+    raw["layers"] = layers
+    write_config(cfg_path, raw)
+    return names
+
+
 def layer_rows(cfg_path: Path) -> list[dict]:
     """The configured layers with whether their file exists (for the Project page)."""
     raw = read_config(cfg_path)

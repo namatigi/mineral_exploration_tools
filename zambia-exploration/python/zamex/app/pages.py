@@ -4,7 +4,9 @@ read back from the project's output files."""
 
 from __future__ import annotations
 
+import importlib.util
 import json
+import re
 import subprocess
 from pathlib import Path
 
@@ -13,6 +15,8 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont, QGuiApplication
 from PySide6.QtWidgets import (
     QComboBox,
+    QDialog,
+    QDialogButtonBox,
     QDoubleSpinBox,
     QFileDialog,
     QFormLayout,
@@ -46,6 +50,30 @@ def _read_layer(path, layer, columns=None) -> pd.DataFrame | None:
 
     df = pd.DataFrame(gpd.read_file(path, layer=layer).drop(columns="geometry"))
     return df[[c for c in columns if c in df.columns]] if columns else df
+
+
+#: The Sentinel-2 index grids that `s2-indices` writes (zamex.satellite.indices).
+S2_INDICES = ("iron_oxide", "clay_hydroxyl", "ndvi")
+S2_FOLDER = "data/raw/satellite"  # where `zamex s2-indices` writes them by default
+
+
+def earth_engine_available() -> bool:
+    """The Earth Engine library is optional: `pip install '.[gee]'`; the installers leave it out."""
+    return importlib.util.find_spec("ee") is not None
+
+
+def compute_s2_indices(cfg_path, tif) -> None:
+    """`zamex s2-indices`, then add the index grids to the project's data layers (the CLI leaves that to you)."""
+    from zamex.config import Config
+    from zamex.satellite.indices import indices_from_geotiff, write_indices
+
+    cfg = Config.load(cfg_path)
+    grid = cfg.grid()
+    paths = write_indices(indices_from_geotiff(tif, grid), grid, cfg.resolve(S2_FOLDER))
+    names = proj.register_rasters(cfg_path, paths, source=f"Sentinel-2 indices from {Path(tif).name}",
+                                  licence="Copernicus open licence")
+    print(f"Wrote {', '.join(names)} on the {cfg.resolution_m:g} m grid and added them to the data layers.")
+    print("Next: '1 · Load data' on the Prospectivity page, then build features and train.")
 
 
 class Page(QWidget):
@@ -104,9 +132,11 @@ class StartPage(Page):
 
         steps = QLabel(
             "<b>How it works</b><ol>"
-            "<li><b>Project &amp; data</b>: set the study area and add your maps, geophysics grids and occurrence list.</li>"
+            "<li><b>Project &amp; data</b>: set the study area and add your maps, geophysics grids and occurrence "
+            "list; compute Sentinel-2 alteration indices.</li>"
             "<li><b>Prospectivity</b>: load the data, build features and train the model; see the map and ranked targets.</li>"
             "<li><b>Drone survey</b>: flight plans over the best targets, checked for safety.</li>"
+            "<li><b>Drone data</b>: import the flight logs and grid what the drone's sensor measured.</li>"
             "<li><b>Field sampling</b>: soil-sampling plan, phone forms (ODK/Kobo, QField) and an offline basemap; "
             "import what the crews collect.</li>"
             "<li><b>Geochemistry</b>: import portable-XRF and lab results, calibrate, check QA/QC and map soil "
@@ -161,7 +191,7 @@ class ProjectPage(Page):
 
     def __init__(self, win):
         super().__init__(win)
-        self.add_action("Save area settings", self.save)
+        self.add_action("Save settings", self.save, tip="Study area and satellite settings")
         self.add_action("Add data file…", self.add_data)
         self.add_action("Edit configuration file…", self.edit_config, tip="Advanced: all settings, as YAML")
         self.add_action("Open project folder", lambda: open_path(self.win.project_root()))
@@ -192,7 +222,13 @@ class ProjectPage(Page):
         self.resolution.setRange(10, 5000)
         self.resolution.setSuffix(" m")
         form.addRow("Grid cell size", self.resolution)
-        split.addWidget(area)
+        left = QWidget()
+        ll = QVBoxLayout(left)
+        ll.setContentsMargins(0, 0, 0, 0)
+        ll.addWidget(area)
+        ll.addWidget(self._satellite_box())
+        ll.addStretch(1)
+        split.addWidget(left)
 
         right = QWidget()
         rl = QVBoxLayout(right)
@@ -204,13 +240,123 @@ class ProjectPage(Page):
         self.catalog = table()
         rl.addWidget(self.catalog, 1)
         split.addWidget(right)
-        split.setSizes([360, 800])
+        split.setSizes([380, 780])
         self.layout_.addWidget(split, 1)
+
+    def _satellite_box(self) -> QGroupBox:
+        box = QGroupBox("Satellite: Sentinel-2 alteration indices")
+        bl = QVBoxLayout(box)
+        form = QFormLayout()
+        self.gee_project = QLineEdit()
+        self.gee_project.setPlaceholderText("your Google Cloud project id")
+        self.s2_start, self.s2_end = QLineEdit(), QLineEdit()
+        dates = QHBoxLayout()
+        for w, tip in ((self.s2_start, "first day, YYYY-MM-DD"), (self.s2_end, "last day, YYYY-MM-DD")):
+            w.setPlaceholderText("YYYY-MM-DD")
+            w.setToolTip(tip)
+            dates.addWidget(w)
+            if w is self.s2_start:
+                dates.addWidget(QLabel("to"))
+        self.s2_cloud = QSpinBox()
+        self.s2_cloud.setRange(1, 100)
+        self.s2_cloud.setSuffix(" %")
+        form.addRow("Earth Engine project", self.gee_project)
+        form.addRow("Images from", dates)
+        form.addRow("Max cloud per scene", self.s2_cloud)
+        bl.addLayout(form)
+        row = QHBoxLayout()
+        export = self.win.button("Start Earth Engine export", self.export_s2)
+        export.setToolTip("Sends the study area to Google Earth Engine, which writes a dry-season Sentinel-2 composite "
+                          "to your Google Drive")
+        indices = self.win.button("Compute indices from download…", self.choose_s2_file)
+        indices.setToolTip("Iron oxide, clay/hydroxyl and NDVI on the project grid, added to the data layers")
+        row.addWidget(export)
+        row.addWidget(indices)
+        row.addStretch(1)
+        bl.addLayout(row)
+        self.s2_status = QLabel()
+        self.s2_status.setWordWrap(True)
+        self.s2_status.setTextFormat(Qt.TextFormat.RichText)
+        self.s2_status.setStyleSheet("color: #444;")
+        bl.addWidget(self.s2_status)
+        return box
+
+    def _refresh_satellite(self, cfg) -> None:
+        sat = cfg.satellite or {}
+        project = str(sat.get("gee_project") or "")
+        self.gee_project.setText("" if project == "your-gcp-project" else project)
+        self.s2_start.setText(str(sat.get("start_date", "2025-05-01")))
+        self.s2_end.setText(str(sat.get("end_date", "2025-09-30")))
+        self.s2_cloud.setValue(int(float(sat.get("max_cloud_pct", 10))))
+        found = {r["name"] for r in proj.layer_rows(self.win.cfg_path) if r["status"] == "found"}
+        have = [n for n in S2_INDICES if n in found]
+        lines = [f"Indices in the data layers: <b>{', '.join(have)}</b>" if have else
+                 "No Sentinel-2 indices in the data layers yet."]
+        if earth_engine_available():
+            lines.append(f"The export goes to the Google Drive folder ‘{sat.get('drive_folder', 'zamex')}’. "
+                         "Sign in to Earth Engine once, in a terminal: <code>earthengine authenticate</code>.")
+        else:
+            lines.append("Earth Engine is not part of this installation. Export with the command line "
+                         "(<code>zamex s2-export</code>) or the Earth Engine Code Editor, then use "
+                         "‘Compute indices from download…’ on the GeoTIFF.")
+        self.s2_status.setText("<br>".join(lines))
+
+    def _satellite_settings(self, raw: dict) -> bool:
+        """Copy the satellite fields into ``raw``; False (and a message) if they are not valid."""
+        start, end = self.s2_start.text().strip(), self.s2_end.text().strip()
+        date = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+        if not (date.match(start) and date.match(end)) or start >= end:
+            QMessageBox.warning(self, "Satellite dates",
+                                "Give the image dates as YYYY-MM-DD, the first before the last.")
+            return False
+        sat = raw.setdefault("satellite", {})
+        sat["gee_project"] = self.gee_project.text().strip() or "your-gcp-project"
+        sat.update({"start_date": start, "end_date": end, "max_cloud_pct": int(self.s2_cloud.value())})
+        return True
+
+    def export_s2(self):
+        if not earth_engine_available():
+            QMessageBox.information(self, "Earth Engine",
+                                    "Earth Engine is not part of this installation of zamex Desktop.\n\n"
+                                    "Start the export from a command-line install (pip install '.[gee]', then "
+                                    "earthengine authenticate, then zamex s2-export), or from the Earth Engine Code "
+                                    "Editor. Then choose ‘Compute indices from download…’ here.")
+            return
+        if not self.gee_project.text().strip():
+            QMessageBox.warning(self, "Earth Engine", "Enter your Google Cloud project id (with Earth Engine enabled).")
+            return
+        raw = proj.read_config(self.win.cfg_path)
+        if not self._satellite_settings(raw):
+            return
+        try:
+            proj.write_config(self.win.cfg_path, raw)
+        except Exception as e:  # noqa: BLE001
+            QMessageBox.warning(self, "Not saved", str(e))
+            return
+        folder = raw["satellite"].get("drive_folder", "zamex")
+        if QMessageBox.question(self, "Earth Engine export",
+                                "Start a Sentinel-2 export on Google Earth Engine? The study-area rectangle and the "
+                                f"dates are sent to Google. The GeoTIFF is written to your Google Drive folder "
+                                f"‘{folder}’, usually within half an hour. Download it, then choose "
+                                "‘Compute indices from download…’.") != QMessageBox.StandardButton.Yes:
+            return
+        self.win.run("Start the Sentinel-2 export on Earth Engine", run_cli,
+                     ["s2-export", "-c", str(self.win.cfg_path)])
+
+    def choose_s2_file(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Sentinel-2 GeoTIFF (bands B2, B3, B4, B8, B11, B12)",
+                                              str(Path.home()), "GeoTIFF (*.tif *.tiff);;All files (*)")
+        if path:
+            self.compute_indices(path)
+
+    def compute_indices(self, path) -> None:
+        self.win.run("Compute Sentinel-2 indices", compute_s2_indices, self.win.cfg_path, path)
 
     def refresh(self):
         cfg = self.cfg()
         if cfg is None:
             return
+        self._refresh_satellite(cfg)
         raw = proj.read_config(self.win.cfg_path)
         self.name.setText(raw.get("project", {}).get("description") or cfg.name)
         self.commodity.setCurrentText(cfg.model.commodity)
@@ -231,12 +377,14 @@ class ProjectPage(Page):
         raw["area"]["bbox_wgs84"] = [sb.value() for sb in self.bbox]
         raw["area"]["resolution_m"] = float(self.resolution.value())
         raw.setdefault("model", {})["commodity"] = self.commodity.currentText()
+        if not self._satellite_settings(raw):
+            return
         try:
             proj.write_config(self.win.cfg_path, raw)
         except Exception as e:  # noqa: BLE001
             QMessageBox.warning(self, "Not saved", str(e))
             return
-        self.win.log("Area settings saved.\n")
+        self.win.log("Settings saved.\n")
         self.win.refresh_all()
 
     def add_data(self):
@@ -449,6 +597,206 @@ class DronePage(Page):
                                  "max_range_m", "within_line_of_sight", "fence_file") if c in df.columns]]
         set_table(self.missions, df)
         self._update_command()
+
+
+# ---------------------------------------------------------------------------------------------
+DRONE_FOLDER = "data/raw/drone"  # where `zamex grid-drone` writes grids and quick-look maps by default
+FLIGHT_COLUMNS = ["flight_id", "start_utc", "duration_min", "distance_km", "max_alt_m", "min_battery_pct", "samples"]
+
+
+def flight_coverage(flights: pd.DataFrame | None, missions: pd.DataFrame | None) -> pd.DataFrame | None:
+    """Flights per target. zamex-gcs names each log after its plan (T001_sortie02.flight-<time>.csv), so a log
+    is matched to its target and flight plan by name; a plan flown twice counts once under 'plans_flown'."""
+    rows: dict[str, dict] = {}
+    if missions is not None:
+        for m in missions.to_dict("records"):
+            rows[str(m["target_id"])] = {"target_id": str(m["target_id"]), "flight_plans": m.get("sorties"),
+                                         "plans": set(), "logs": 0, "km_flown": 0.0}
+    for f in (flights.to_dict("records") if flights is not None else []):
+        match = re.match(r"(T\d+)_sortie(\d+)", str(f["flight_id"]))
+        if not match:
+            continue
+        r = rows.setdefault(match[1], {"target_id": match[1], "flight_plans": None, "plans": set(), "logs": 0,
+                                       "km_flown": 0.0})
+        r["plans"].add(int(match[2]))
+        r["logs"] += 1
+        r["km_flown"] += float(f.get("distance_km") or 0.0)
+    if not rows:
+        return None
+    out = pd.DataFrame([{"target_id": r["target_id"], "flight_plans": r["flight_plans"], "plans_flown": len(r["plans"]),
+                         "logs": r["logs"], "km_flown": round(r["km_flown"], 2)} for r in rows.values()])
+    out["flight_plans"] = out["flight_plans"].astype("Int64")
+    return out
+
+
+class GridSurveyDialog(QDialog):
+    """Which columns of a drone sensor CSV to grid, and how finely (the options of `zamex grid-drone`)."""
+
+    LON = {"lon", "long", "longitude", "x"}
+    LAT = {"lat", "latitude", "y"}
+    NOT_READINGS = LON | LAT | {"utc_s", "time", "timestamp", "time_boot_ms", "alt", "alt_m", "rel_alt_m",
+                                "alt_msl_m", "heading_deg", "ground_speed_mps", "gps_fix", "satellites"}
+
+    def __init__(self, parent, path: Path, line_spacing_m: float):
+        super().__init__(parent)
+        self.path = Path(path)
+        self.setWindowTitle(f"Grid a sensor survey · {self.path.name}")
+        head = pd.read_csv(self.path, nrows=200)
+        cols = list(head.columns)
+        numeric = [c for c in cols if pd.api.types.is_numeric_dtype(head[c])]
+        readings = [c for c in numeric if c.lower() not in self.NOT_READINGS] or numeric or cols
+
+        def pick(combo, items, wanted):
+            combo.addItems(items)
+            combo.setCurrentIndex(next((i for i, c in enumerate(items) if c.lower() in wanted), 0))
+            return combo
+
+        self.value = pick(QComboBox(), readings, {"mag_nt", "mag", "tmi", "total_field"})
+        self.lon = pick(QComboBox(), cols, self.LON)
+        self.lat = pick(QComboBox(), cols, self.LAT)
+        self.cell = QDoubleSpinBox()
+        self.cell.setRange(0.5, 500.0)
+        self.cell.setDecimals(1)
+        self.cell.setValue(5.0)
+        self.cell.setSuffix(" m")
+        self.radius = QDoubleSpinBox()
+        self.radius.setRange(0.0, 5000.0)
+        self.radius.setDecimals(1)
+        self.radius.setSuffix(" m")
+        self.radius.setSpecialValueText(f"automatic ({0.75 * line_spacing_m:g} m: 0.75 × line spacing)")
+        self.name = QLineEdit()
+        self.value.currentTextChanged.connect(self._name_hint)
+        self._name_hint()
+
+        form = QFormLayout(self)
+        form.addRow("Reading to grid", self.value)
+        form.addRow("Longitude column", self.lon)
+        form.addRow("Latitude column", self.lat)
+        form.addRow("Cell size", self.cell)
+        form.addRow("Search radius", self.radius)
+        form.addRow("Layer name", self.name)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        form.addRow(buttons)
+
+    def _name_hint(self):
+        self.name.setPlaceholderText(f"drone_{self.value.currentText()}_{self.path.stem}")
+
+    def options(self) -> dict:
+        return {"value_col": self.value.currentText(), "lon_col": self.lon.currentText(),
+                "lat_col": self.lat.currentText(), "cell_m": self.cell.value(),
+                "radius_m": self.radius.value() or None, "name": self.name.text().strip() or None}
+
+
+class DroneDataPage(Page):
+    title = "Drone data"
+    intro = ("Bring the flights back. Flight logs written by zamex-gcs go into the data hub’s flights layer. A drone "
+             "sensor survey (a CSV with longitude, latitude and a reading, such as a magnetometer export) is gridded "
+             "into a GeoTIFF with a quick-look map.")
+
+    def __init__(self, win):
+        super().__init__(win)
+        self.add_action("Import flight logs…", self.import_logs, tip="The CSV flight logs that zamex-gcs writes")
+        self.add_action("Grid a sensor survey…", self.choose_survey,
+                        tip="Inverse-distance gridding of one reading column (the same code as zamex grid-drone)")
+        self.add_action("Open drone folder", lambda: open_path(self._drone_dir()))
+        self.finish_actions()
+        self._grid_files: list[str] = []
+
+        split = QSplitter(Qt.Orientation.Horizontal)
+        left = QSplitter(Qt.Orientation.Vertical)
+        for label, attr in (("<b>Flights</b> (from zamex-gcs flight logs)", "flights"),
+                            ("<b>Flights per target</b> (logs are matched to flight plans by name)", "coverage")):
+            box = QWidget()
+            bl = QVBoxLayout(box)
+            bl.setContentsMargins(0, 0, 0, 0)
+            bl.addWidget(QLabel(label))
+            setattr(self, attr, table())
+            bl.addWidget(getattr(self, attr))
+            left.addWidget(box)
+        split.addWidget(left)
+        right = QWidget()
+        rl = QVBoxLayout(right)
+        rl.setContentsMargins(0, 0, 0, 0)
+        rl.addWidget(QLabel("<b>Sensor grids</b> (select one to see its map)"))
+        self.grids = table()
+        self.grids.setMaximumHeight(160)
+        self.grids.selectionModel().selectionChanged.connect(lambda *_: self._show_grid())
+        rl.addWidget(self.grids)
+        self.map = ImageView("The map of a gridded survey appears here.")
+        rl.addWidget(self.map, 1)
+        split.addWidget(right)
+        split.setSizes([560, 620])
+        self.layout_.addWidget(split, 1)
+
+    def _drone_dir(self) -> Path:
+        folder = self.cfg().resolve(DRONE_FOLDER)
+        folder.mkdir(parents=True, exist_ok=True)
+        return folder
+
+    def import_logs(self):
+        paths, _ = QFileDialog.getOpenFileNames(self, "zamex-gcs flight logs", str(Path.home()),
+                                                "Flight logs (*.csv);;All files (*)")
+        if paths:
+            self.ingest_logs(paths)
+
+    def ingest_logs(self, paths) -> None:
+        self.win.run("Import flight logs", run_cli,
+                     ["ingest-flight", "-c", str(self.win.cfg_path), "--log", *map(str, paths)])
+
+    def choose_survey(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Drone sensor survey (CSV with longitude, latitude and readings)",
+                                              str(Path.home()), "CSV (*.csv);;All files (*)")
+        if not path:
+            return
+        try:
+            dlg = GridSurveyDialog(self, Path(path), self.cfg().survey.line_spacing_m)
+        except Exception as e:  # noqa: BLE001
+            QMessageBox.warning(self, "Grid a sensor survey", f"Could not read {Path(path).name}:\n\n{e}")
+            return
+        if dlg.exec():
+            self.grid_survey(path, **dlg.options())
+
+    def grid_survey(self, path, value_col: str, lon_col: str = "lon", lat_col: str = "lat", cell_m: float = 5.0,
+                    radius_m: float | None = None, name: str | None = None) -> None:
+        args = ["grid-drone", "-c", str(self.win.cfg_path), "--input", str(path), "--value-col", value_col,
+                "--lon-col", lon_col, "--lat-col", lat_col, "--cell", f"{cell_m:g}"]
+        if radius_m:
+            args += ["--radius", f"{radius_m:g}"]
+        if name:
+            args += ["--name", name]
+        self.win.run(f"Grid {Path(path).name} ({value_col})", run_cli, args)
+
+    def _show_grid(self):
+        rows = self.grids.selectionModel().selectedRows()
+        if not self._grid_files:
+            self.map.set_image(None)
+            return
+        stored = Path(self._grid_files[rows[0].row() if rows else 0])
+        png = stored.with_suffix(".png")
+        if not png.exists():  # the project folder was moved: look in its drone folder
+            png = self.cfg().resolve(DRONE_FOLDER) / png.name
+        self.map.set_image(png)
+
+    def refresh(self):
+        cfg = self.cfg()
+        if cfg is None:
+            return
+        from zamex.hub import Hub
+
+        hub = Hub(cfg)
+        flights = None
+        if hub.has_vector("flights"):
+            f = pd.DataFrame(hub.read_vector("flights").drop(columns="geometry"))
+            flights = f[[c for c in FLIGHT_COLUMNS if c in f.columns]].sort_values("start_utc").reset_index(drop=True)
+        set_table(self.flights, flights)
+        set_table(self.coverage, flight_coverage(flights, _read_csv(cfg.path("missions") / "mission_summary.csv")))
+        cat = hub.catalog()
+        grids = cat[cat["source"] == "drone survey"].sort_values("ingested_utc", ascending=False) if len(cat) else cat
+        self._grid_files = [str(p) for p in grids["stored_as"]] if len(grids) else []
+        set_table(self.grids, grids[["name", "summary", "ingested_utc"]].reset_index(drop=True) if len(grids) else None)
+        self._show_grid()
 
 
 # ---------------------------------------------------------------------------------------------
