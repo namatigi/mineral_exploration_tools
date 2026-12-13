@@ -458,3 +458,58 @@ def test_add_data_dialog_grids_geosoft_line_data(tmp_path, monkeypatch):
     assert spec["path"] == "data/raw/geophysics/mag_tmi.tif" and spec["derivatives"] == ["hgm", "tilt"]
     assert "readings on 14 lines" in win.console.toPlainText()
     win.close()
+
+
+def test_coverage_preview(tmp_path):
+    """Project & data's coverage card: a grid over half the area, a map over all of it, the commodity's
+    occurrences inside the area, faults counted, and a missing file named rather than fatal."""
+    from shapely.geometry import LineString, box
+
+    from zamex.app.coverage import coverage
+
+    cfg = proj.create_project(tmp_path / "Pilot", "Pilot", (27.6, -12.7, 28.0, -12.3), resolution_m=500)
+    g = Config.load(cfg).grid()
+    src = tmp_path / "incoming"
+    src.mkdir()
+    xmin, _, _, ymax = g.bounds
+    with rasterio.open(src / "mag.tif", "w", driver="GTiff", width=g.width // 2, height=g.height, count=1,
+                       dtype="float32", crs=g.crs, transform=from_origin(xmin, ymax, g.res, g.res)) as d:
+        d.write(np.ones((1, g.height, g.width // 2), dtype="float32"))  # the west half only
+    proj.add_data_file(cfg, src / "mag.tif", "Magnetics grid (total magnetic intensity)")
+    gpd.GeoDataFrame({"UNIT": ["Roan"]}, geometry=[box(27.5, -12.8, 28.1, -12.2)], crs="EPSG:4326") \
+        .to_file(src / "geology.shp")
+    proj.add_data_file(cfg, src / "geology.shp", "Geological map (polygons)", field="UNIT")
+    pd.DataFrame({"commodity": ["Cu-Co", "Cu", "Au", "Cu"], "lon": [27.7, 27.9, 27.8, 29.0],
+                  "lat": [-12.5, -12.4, -12.5, -12.5]}).to_csv(src / "occ.csv", index=False)
+    proj.add_data_file(cfg, src / "occ.csv", "Mineral occurrences (points or CSV)", field="commodity",
+                       lon_col="lon", lat_col="lat")
+    gpd.GeoDataFrame(geometry=[LineString([(27.65, -12.6), (27.95, -12.35)]), LineString([(29, -12), (29.5, -12.1)])],
+                     crs="EPSG:4326").to_file(src / "faults.shp")
+    proj.add_data_file(cfg, src / "faults.shp", "Faults (lines)")
+
+    cov = coverage(Config.load(cfg))
+    by = {layer.name: layer for layer in cov.layers}
+    assert by["mag_tmi"].share == pytest.approx(0.5, abs=0.05) and by["lithology"].share > 0.95
+    assert by["faults"].note == "1 fault in the area" and by["occurrences"].note == "2 Cu occurrences in the area"
+    assert cov.points.shape == (2, 2) and cov.count().max() == 2
+    assert coverage(Config.load(cfg)) is cov, "cached while nothing changes"
+    later = time.time() + 60
+    os.utime(tmp_path / "Pilot" / "data" / "raw" / "geophysics" / "mag.tif", (later, later))
+    assert coverage(Config.load(cfg)) is not cov, "a changed file is read again"
+
+    gone = tmp_path / "Pilot" / "data" / "raw" / "other" / "gone.tif"
+    gone.parent.mkdir(parents=True, exist_ok=True)
+    gone.write_bytes(b"")
+    proj.register_rasters(cfg, [gone], "test")
+    gone.unlink()
+    assert {layer.name: layer for layer in coverage(Config.load(cfg)).layers}["gone"].note == "file missing"
+
+    win = _window(cfg)
+    page = win.pages["Project & data"]
+    frame = page.coverage_table.model().frame()
+    assert frame["layer"].iloc[0] == "All grids and maps" and len(frame) == 1 + 5
+    assert frame.set_index("layer").loc["mag_tmi", "coverage"] == "50%"
+    assert page.coverage_map._pix is not None and "more layers with data" in page.coverage_legend.text()
+    page.coverage_table.selectRow(1)
+    assert page.coverage_legend.text().startswith("Teal: where mag_tmi has data") and "▲ 2 known" in \
+        page.coverage_legend.text()

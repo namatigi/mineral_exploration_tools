@@ -12,9 +12,10 @@ import subprocess
 from datetime import datetime
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QFontDatabase, QGuiApplication
+from PySide6.QtCore import QPointF, Qt
+from PySide6.QtGui import QColor, QFontDatabase, QGuiApplication, QImage, QPainter, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
@@ -49,6 +50,7 @@ from zamex import geosoft
 from zamex.app import project as proj
 from zamex.app import status, theme
 from zamex.app.resources import access_hint, default_projects_dir, gcs_binary
+from zamex.app.coverage import coverage
 from zamex.app.mapview import MapView, map_data
 from zamex.app.status import S2_INDICES
 from zamex.model.history import describe_changes, read_runs
@@ -385,10 +387,77 @@ class ProjectPage(Page):
         self.data_tabs.addTab(self.catalog, "Data hub catalog")
         self.data_tabs.setTabToolTip(1, "What has been loaded into the data hub, and where it came from")
         rl.addWidget(Card(None, widget=self.data_tabs), 1)
+        rl.addWidget(self._coverage_card())
         split.addWidget(right)
         split.setSizes([400, 760])
         split.setChildrenCollapsible(False)
         self.layout_.addWidget(split, 1)
+
+    def _coverage_card(self) -> Card:
+        card = Card("Coverage in the study area", "the model learns only where a layer has data")
+        row = QHBoxLayout()
+        row.setContentsMargins(10, 8, 10, 10)
+        row.setSpacing(12)
+        left = QVBoxLayout()
+        left.setSpacing(4)
+        self.coverage_map = ImageView("Coverage appears here once data layers are added.")
+        self.coverage_map.setMinimumSize(190, 150)
+        self.coverage_map.setMaximumWidth(220)
+        self.coverage_legend = QLabel()
+        self.coverage_legend.setObjectName("cardNote")
+        self.coverage_legend.setWordWrap(True)
+        left.addWidget(self.coverage_map, 1)
+        left.addWidget(self.coverage_legend)
+        self.coverage_table = table()
+        self.coverage_table.setToolTip("Share of the study area where each layer has data. "
+                                       "Click a layer to see where it covers.")
+        self.coverage_table.selectionModel().selectionChanged.connect(lambda *_: self._show_coverage())
+        row.addLayout(left)
+        row.addWidget(self.coverage_table, 1)
+        card.body.addLayout(row)
+        card.setMinimumHeight(230)
+        card.setMaximumHeight(270)
+        self._coverage, self._coverage_rows = None, []
+        return card
+
+    def _refresh_coverage(self, cfg) -> None:
+        try:
+            self._coverage = coverage(cfg)
+        except Exception as e:  # noqa: BLE001
+            self._coverage = None
+            self.coverage_legend.setText(f"Could not work out the coverage: {e}")
+            set_table(self.coverage_table, None)
+            self.coverage_map.set_pixmap(None)
+            return
+        cov = self._coverage
+        areas = cov.area_layers
+        n = len(areas)
+        all_share = float((cov.count() == n).mean()) if n else 0.0
+        rows = [{"layer": "All grids and maps", "kind": f"{n} layer{'s' if n != 1 else ''}",
+                 "coverage": f"{all_share:.0%} with all" if n else "none yet"}]
+        self._coverage_rows = [None]
+        for layer in cov.layers:
+            rows.append({"layer": layer.name, "kind": layer.kind,
+                         "coverage": f"{layer.share:.0%}" if layer.share is not None else layer.note})
+            self._coverage_rows.append(layer)
+        set_table(self.coverage_table, pd.DataFrame(rows))
+        self._show_coverage()
+
+    def _show_coverage(self) -> None:
+        cov = self._coverage
+        if cov is None or not cov.layers:
+            self.coverage_map.set_pixmap(None)
+            self.coverage_legend.setText("")
+            return
+        rows = self.coverage_table.selectionModel().selectedRows()
+        layer = self._coverage_rows[rows[0].row()] if rows and rows[0].row() < len(self._coverage_rows) else None
+        if layer is not None and layer.mask is None:
+            layer = None  # faults and occurrences are not areas: show all layers
+        self.coverage_map.set_pixmap(QPixmap.fromImage(coverage_image(cov, layer)))
+        n = len(cov.points)
+        tri = f" · ▲ {n} known occurrence{'s' if n != 1 else ''}" if n else ""
+        self.coverage_legend.setText((f"Teal: where {layer.name} has data" if layer is not None else
+                                      "Darker: more layers with data; pale: none") + tri)
 
     def _satellite_box(self) -> Card:
         box = Card("Satellite: Sentinel-2 alteration indices", padded=True)
@@ -518,6 +587,7 @@ class ProjectPage(Page):
         set_table(self.catalog, cat[["name", "kind", "summary", "source", "ingested_utc"]] if cat is not None else None)
         self.data_tabs.setTabText(0, f"Data layers ({len(rows)})")
         self.data_tabs.setTabText(1, f"Data hub catalog ({0 if cat is None else len(cat)})")
+        self._refresh_coverage(cfg)
 
     def save(self):
         raw = proj.read_config(self.win.cfg_path)
@@ -673,6 +743,38 @@ def runs_frame(runs: list[dict]) -> pd.DataFrame | None:
                      "top 10 %": "–" if cap is None else f"{cap:.0%}",
                      "targets": f"{r.get('targets')} ({r.get('new_targets')} new)"})
     return pd.DataFrame(rows[::-1])
+
+
+def coverage_image(cov, layer=None, px: int = 360) -> QImage:
+    """The coverage map: each coarse cell shaded from pale (no layer has data) to teal (every layer has data), or
+    one layer's footprint; known occurrences as copper triangles; the study area framed in copper."""
+    g = cov.grid
+    if layer is None:
+        frac = cov.count() / max(len(cov.area_layers), 1)
+    else:
+        frac = layer.mask.astype(float)
+    pale, teal = np.array([236, 233, 226]), np.array([15, 118, 110])
+    rgb = (pale + (teal - pale) * frac[..., None]).astype(np.uint8)
+    scale = max(1, px // max(g.width, g.height))
+    rgb = np.repeat(np.repeat(rgb, scale, axis=0), scale, axis=1)
+    h, w = rgb.shape[:2]
+    rgba = np.ascontiguousarray(np.dstack([rgb, np.full((h, w), 255, np.uint8)]))
+    img = QImage(rgba.data, w, h, 4 * w, QImage.Format.Format_RGBA8888).copy()
+    p = QPainter(img)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.setPen(QPen(QColor("#3b1d0f"), 0.8))
+    p.setBrush(QColor(theme.ACCENT))
+    inv = ~g.transform
+    r = max(4.0, max(w, h) / 40)  # stays visible when the map is shown small
+    for x, y in cov.points:
+        col, row = inv @ (x, y)
+        cx, cy = col * scale, row * scale
+        p.drawPolygon(QPolygonF([QPointF(cx, cy - r), QPointF(cx + r, cy + 0.8 * r), QPointF(cx - r, cy + 0.8 * r)]))
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.setPen(QPen(QColor(theme.ACCENT), 2))
+    p.drawRect(1, 1, w - 2, h - 2)
+    p.end()
+    return img
 
 
 def _training_settings(source) -> dict:

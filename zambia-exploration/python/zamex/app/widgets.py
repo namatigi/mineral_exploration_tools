@@ -153,8 +153,12 @@ class ImageView(QLabel):
         self.setStyleSheet(f"QLabel {{ background: #fafaf9; color: {theme.MUTED}; border: none; }}")
 
     def set_image(self, path) -> None:
-        if path and Path(path).exists():
-            self._pix = QPixmap(str(path))
+        self.set_pixmap(QPixmap(str(path)) if path and Path(path).exists() else None)
+
+    def set_pixmap(self, pix: QPixmap | None) -> None:
+        """Show an image made in memory (None: the placeholder text)."""
+        if pix is not None and not pix.isNull():
+            self._pix = pix
             self._rescale()
         else:
             self._pix = None
