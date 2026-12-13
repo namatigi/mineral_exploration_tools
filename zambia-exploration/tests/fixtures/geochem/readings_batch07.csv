@@ -1,0 +1,6 @@
+Reading No,Time,Type,Duration,Units,SAMPLE,LOCATION,Note,Instrument,Mo,Mo Error,Pb,Pb Error,As,As Error,Zn,Zn Error,Cu,Cu Error,Fe,Fe Error
+1,13/06/2024 14:01:05,Cal Check,30.1,ppm,,,,Niton XL3t (demo),,,,,,,,,,,,
+2,13/06/2024 14:06:40,Soil,60.2,ppm,zs-001270-8,L4,slope 5°,Niton XL3t (demo),< LOD,4.2,14.8,3.9,< LOD,9.6,91.2,6.1,149.0,8.8,41623.5,310.2
+3,13/06/2024 14:08:57,Soil,60.2,ppm,zs-001270-8,L4,,Niton XL3t (demo),< LOD,4.4,< LOD,11.3,< LOD,9.9,88.7,6.0,153.6,8.9,40987.1,305.7
+4,13/06/2024 14:11:14,Soil,60.2,ppm,ZS 0012716,L4,termite mound,Niton XL3t (demo),6.3,2.1,26.0,4.4,< LOD,10.4,301.4,9.8,1012.3,21.5,55210.0,402.0
+5,13/06/2024 14:13:31,Soil,60.2,ppm,zs0012716,L4,,Niton XL3t (demo),5.9,2.0,24.1,4.3,12.2,4.0,296.0,9.6,998.7,21.1,54873.2,399.1

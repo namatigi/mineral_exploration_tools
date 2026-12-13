@@ -1,0 +1,27 @@
+acid bund net 113.9 m3, tank 98.2 m3, need 108.0 m3
+  project plan 82 objs 1.5s edges 2604 calib err 0.000 m
+  project elev 22 objs 0.2s edges 549 calib err 0.000 m
+  project elev 13 objs 0.2s edges 530 calib err 0.000 m
+  project elev 22 objs 0.2s edges 341 calib err 0.000 m
+wrote CIP-250-GA-002
+acid bund net 113.9 m3, tank 98.2 m3, need 108.0 m3
+  project elev 20 objs 0.2s edges 501 calib err 0.000 m
+  project plan 19 objs 0.3s edges 472 calib err 0.000 m
+  project elev 7 objs 0.1s edges 299 calib err 0.000 m
+  project plan 24 objs 0.4s edges 653 calib err 0.000 m
+  project elev 9 objs 0.1s edges 179 calib err 0.000 m
+  project elev 3 objs 0.0s edges 26 calib err 0.000 m
+  project plan 4 objs 0.0s edges 29 calib err 0.000 m
+wrote CIP-250-DE-001
+acid bund net 113.9 m3, tank 98.2 m3, need 108.0 m3
+  project plan 22 objs 0.1s edges 163 calib err 0.000 m
+  project elev 6 objs 0.0s edges 56 calib err 0.000 m
+  project side 15 objs 0.0s edges 87 calib err 0.000 m
+  project plan 10 objs 0.4s edges 1283 calib err 0.000 m
+  project side 8 objs 0.0s edges 118 calib err 0.000 m
+  project side 4 objs 0.0s edges 44 calib err 0.000 m
+  project elev 4 objs 0.0s edges 36 calib err 0.000 m
+  project side 5 objs 0.0s edges 45 calib err 0.000 m
+  project plan 3 objs 0.0s edges 50 calib err 0.000 m
+  project side 2 objs 0.0s edges 17 calib err 0.200 m
+wrote CIP-250-DE-002

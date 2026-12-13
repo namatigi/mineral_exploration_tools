@@ -1,0 +1,1089 @@
+{
+ "groups": {
+  "G000": {
+   "concrete_m3": 7795.8,
+   "grating_m2": 0.0,
+   "handrail_m": 0.0,
+   "label": "000 Site - ground, slabs, bunds, roads",
+   "objects": 23,
+   "pipe_m": {},
+   "steel_t": 0.0
+  },
+  "G100": {
+   "concrete_m3": 133.5,
+   "grating_m2": 80.5,
+   "handrail_m": 66.9,
+   "label": "100 Primary crushing (ROM bin, grizzly feeder, jaw crusher)",
+   "objects": 31,
+   "pipe_m": {},
+   "steel_t": 33.5
+  },
+  "G150": {
+   "concrete_m3": 128.0,
+   "grating_m2": 62.2,
+   "handrail_m": 89.2,
+   "label": "150 Coarse ore stockpile & SAG mill feed",
+   "objects": 17,
+   "pipe_m": {},
+   "steel_t": 55.8
+  },
+  "G160": {
+   "concrete_m3": 239.7,
+   "grating_m2": 136.7,
+   "handrail_m": 177.1,
+   "label": "160 SABC grinding (SAG mill, ball mill, cyclones, pebble crusher)",
+   "objects": 46,
+   "pipe_m": {},
+   "steel_t": 86.2
+  },
+  "G170": {
+   "concrete_m3": 2.1,
+   "grating_m2": 150.3,
+   "handrail_m": 100.0,
+   "label": "170 Gravity concentration & intensive leach reactor (ILR)",
+   "objects": 38,
+   "pipe_m": {
+    "DN100": 187.4,
+    "DN150-200": 53.3,
+    "DN250-300": 31.5,
+    "DN350+": 7.7
+   },
+   "steel_t": 21.5
+  },
+  "G200": {
+   "concrete_m3": 199.0,
+   "grating_m2": 179.1,
+   "handrail_m": 290.4,
+   "label": "200 Cu flotation (rougher-scavenger-cleaner-column)",
+   "objects": 103,
+   "pipe_m": {},
+   "steel_t": 34.6
+  },
+  "G210": {
+   "concrete_m3": 2.3,
+   "grating_m2": 67.1,
+   "handrail_m": 58.7,
+   "label": "210 Cu concentrate thickening, filtration & storage",
+   "objects": 15,
+   "pipe_m": {},
+   "steel_t": 11.1
+  },
+  "G250": {
+   "concrete_m3": 240.0,
+   "grating_m2": 193.8,
+   "handrail_m": 252.7,
+   "label": "250 Oxide Cu acid leach & CCD washing (bypassed on sulphide ore)",
+   "objects": 51,
+   "pipe_m": {},
+   "steel_t": 26.2
+  },
+  "G260": {
+   "concrete_m3": 245.7,
+   "grating_m2": 0.0,
+   "handrail_m": 0.0,
+   "label": "260 Cu solvent extraction & electrowinning (SX-EW)",
+   "objects": 44,
+   "pipe_m": {},
+   "steel_t": 7.4
+  },
+  "G300": {
+   "concrete_m3": 225.7,
+   "grating_m2": 188.2,
+   "handrail_m": 275.8,
+   "label": "300 Leach feed thickening, trash screening & leach",
+   "objects": 43,
+   "pipe_m": {},
+   "steel_t": 34.4
+  },
+  "G310": {
+   "concrete_m3": 294.1,
+   "grating_m2": 245.9,
+   "handrail_m": 263.1,
+   "label": "310 CIP adsorption (6 stages)",
+   "objects": 73,
+   "pipe_m": {},
+   "steel_t": 44.7
+  },
+  "G320": {
+   "concrete_m3": 24.5,
+   "grating_m2": 62.3,
+   "handrail_m": 113.6,
+   "label": "320 Carbon safety screen, tails thickening & cyanide detox",
+   "objects": 33,
+   "pipe_m": {},
+   "steel_t": 7.9
+  },
+  "G400": {
+   "concrete_m3": 32.1,
+   "grating_m2": 267.4,
+   "handrail_m": 160.4,
+   "label": "400 Acid wash, Cu pre-strip & AARL elution",
+   "objects": 20,
+   "pipe_m": {},
+   "steel_t": 19.6
+  },
+  "G410": {
+   "concrete_m3": 9.2,
+   "grating_m2": 12.6,
+   "handrail_m": 35.8,
+   "label": "410 Carbon regeneration",
+   "objects": 19,
+   "pipe_m": {},
+   "steel_t": 4.2
+  },
+  "G420": {
+   "concrete_m3": 0.0,
+   "grating_m2": 0.0,
+   "handrail_m": 0.0,
+   "label": "420 Gold room",
+   "objects": 18,
+   "pipe_m": {},
+   "steel_t": 3.4
+  },
+  "G600": {
+   "concrete_m3": 41.7,
+   "grating_m2": 57.3,
+   "handrail_m": 176.9,
+   "label": "600 SART copper recovery & cyanide regeneration",
+   "objects": 48,
+   "pipe_m": {},
+   "steel_t": 11.0
+  },
+  "G700": {
+   "concrete_m3": 10.9,
+   "grating_m2": 7.8,
+   "handrail_m": 37.7,
+   "label": "700 Cyanide make-up & dosing",
+   "objects": 16,
+   "pipe_m": {},
+   "steel_t": 1.8
+  },
+  "G720": {
+   "concrete_m3": 26.6,
+   "grating_m2": 0.0,
+   "handrail_m": 0.0,
+   "label": "720 Reagent preparation & distribution (flocculant, PAX, MIBC, CuSO4, antiscalant)",
+   "objects": 43,
+   "pipe_m": {},
+   "steel_t": 8.3
+  },
+  "G800": {
+   "concrete_m3": 6.3,
+   "grating_m2": 0.0,
+   "handrail_m": 0.0,
+   "label": "800 Pipe racks & inter-area piping",
+   "objects": 90,
+   "pipe_m": {
+    "DN100": 309.0,
+    "DN150-200": 861.9,
+    "DN250-300": 927.2,
+    "DN350+": 202.1
+   },
+   "steel_t": 48.1
+  },
+  "G810": {
+   "concrete_m3": 40.3,
+   "grating_m2": 0.0,
+   "handrail_m": 16.1,
+   "label": "810 Water services (raw, fire, gland seal, potable, process water ring)",
+   "objects": 32,
+   "pipe_m": {
+    "DN100": 225.0,
+    "DN150-200": 301.5,
+    "DN250-300": 854.3,
+    "DN350+": 251.2
+   },
+   "steel_t": 1.7
+  },
+  "G820": {
+   "concrete_m3": 6.9,
+   "grating_m2": 0.0,
+   "handrail_m": 0.0,
+   "label": "820 Services racks PR-05 / PR-06 & reagent dosing lines",
+   "objects": 10,
+   "pipe_m": {
+    "DN100": 940.5
+   },
+   "steel_t": 39.3
+  },
+  "G850": {
+   "concrete_m3": 142.1,
+   "grating_m2": 15.7,
+   "handrail_m": 78.4,
+   "label": "850 Main substation 132/11 kV & power distribution",
+   "objects": 47,
+   "pipe_m": {},
+   "steel_t": 4.3
+  },
+  "G900": {
+   "concrete_m3": 0.0,
+   "grating_m2": 0.0,
+   "handrail_m": 0.0,
+   "label": "900 MCC / control room",
+   "objects": 5,
+   "pipe_m": {},
+   "steel_t": 1.9
+  },
+  "G910": {
+   "concrete_m3": 0.0,
+   "grating_m2": 0.0,
+   "handrail_m": 0.0,
+   "label": "910-930 Administration, workshop, warehouse & laydown",
+   "objects": 69,
+   "pipe_m": {},
+   "steel_t": 19.7
+  },
+  "G940": {
+   "concrete_m3": 0.0,
+   "grating_m2": 0.0,
+   "handrail_m": 0.0,
+   "label": "940 Assay laboratory (sample prep, fire assay, wet chemistry)",
+   "objects": 22,
+   "pipe_m": {},
+   "steel_t": 5.8
+  },
+  "G950": {
+   "concrete_m3": 29.4,
+   "grating_m2": 0.0,
+   "handrail_m": 12.5,
+   "label": "950 Tailings storage facility (TSF) & water management",
+   "objects": 35,
+   "pipe_m": {
+    "DN150-200": 74.1,
+    "DN250-300": 323.3,
+    "DN350+": 1267.4
+   },
+   "steel_t": 0.0
+  },
+  "G960": {
+   "concrete_m3": 0.0,
+   "grating_m2": 53.9,
+   "handrail_m": 418.2,
+   "label": "960 Camp accommodation village (192 rooms)",
+   "objects": 62,
+   "pipe_m": {},
+   "steel_t": 65.2
+  },
+  "G970": {
+   "concrete_m3": 22.0,
+   "grating_m2": 0.0,
+   "handrail_m": 0.0,
+   "label": "970 Airstrip 09/27 (runway, taxiway, apron, terminal, fuel, ARFF)",
+   "objects": 47,
+   "pipe_m": {},
+   "steel_t": 8.5
+  }
+ },
+ "items": {
+  "100-PD-001 ROM pad (engineered fill)": {
+   "group": "G100",
+   "plan_area_m2": 1050.0,
+   "surface_m2": 3420.6,
+   "volume_m3": 9765.0,
+   "x_m": 50.0,
+   "y_m": 21.0,
+   "z_m": 9.3
+  },
+  "100-PD-002 Haul truck ramp (12.5%)": {
+   "group": "G100",
+   "plan_area_m2": 1008.0,
+   "surface_m2": 2849.4,
+   "volume_m3": 4838.4,
+   "x_m": 72.0,
+   "y_m": 14.0,
+   "z_m": 9.3
+  },
+  "100-WL-001 MSE retaining wall (tipping face)": {
+   "group": "G100",
+   "plan_area_m2": 24.2,
+   "surface_m2": 1034.8,
+   "volume_m3": 196.28,
+   "x_m": 50.0,
+   "y_m": 1.6,
+   "z_m": 9.8
+  },
+  "160-BD-001 Grinding mill building - walls": {
+   "group": "G160",
+   "plan_area_m2": 29.1,
+   "surface_m2": 5554.8,
+   "volume_m3": 410.44,
+   "x_m": 36.0,
+   "y_m": 30.5,
+   "z_m": 22.5
+  },
+  "210-BD-001 Cu concentrate filter & storage shed - walls": {
+   "group": "G210",
+   "plan_area_m2": 10.2,
+   "surface_m2": 1031.4,
+   "volume_m3": 75.21,
+   "x_m": 20.0,
+   "y_m": 14.0,
+   "z_m": 11.2
+  },
+  "260-BD-001 EW tankhouse - walls": {
+   "group": "G260",
+   "plan_area_m2": 18.0,
+   "surface_m2": 1590.3,
+   "volume_m3": 115.8,
+   "x_m": 28.0,
+   "y_m": 16.0,
+   "z_m": 10.0
+  },
+  "260-PD-001 SX emergency pond HDPE liner": {
+   "group": "G260",
+   "plan_area_m2": 284.8,
+   "surface_m2": 687.3,
+   "volume_m3": 104.6,
+   "x_m": 22.6,
+   "y_m": 12.6,
+   "z_m": 3.3
+  },
+  "260-PD-001 SX emergency pond berm": {
+   "group": "G260",
+   "plan_area_m2": 504.0,
+   "surface_m2": 775.7,
+   "volume_m3": 356.55,
+   "x_m": 28.0,
+   "y_m": 18.0,
+   "z_m": 3.3
+  },
+  "260-SP-001 SX bund sump & pump (to emergency pond)": {
+   "group": "G260",
+   "plan_area_m2": 1.5,
+   "surface_m2": 6.7,
+   "volume_m3": 0.93,
+   "x_m": 1.2,
+   "y_m": 1.2,
+   "z_m": 1.5
+  },
+  "420-BD-001 Gold room (secure) - walls": {
+   "group": "G420",
+   "plan_area_m2": 11.4,
+   "surface_m2": 690.1,
+   "volume_m3": 49.5,
+   "x_m": 14.0,
+   "y_m": 12.0,
+   "z_m": 7.5
+  },
+  "720-BD-001 Reagent shed - walls": {
+   "group": "G720",
+   "plan_area_m2": 10.9,
+   "surface_m2": 915.1,
+   "volume_m3": 66.37,
+   "x_m": 21.0,
+   "y_m": 13.0,
+   "z_m": 10.5
+  },
+  "810-BD-001 Fire pump house - walls": {
+   "group": "G810",
+   "plan_area_m2": 4.8,
+   "surface_m2": 270.4,
+   "volume_m3": 19.2,
+   "x_m": 10.5,
+   "y_m": 5.5,
+   "z_m": 4.0
+  },
+  "850-FN-001 Substation security fence mesh": {
+   "group": "G850",
+   "plan_area_m2": 3.2,
+   "surface_m2": 842.1,
+   "volume_m3": 8.35,
+   "x_m": 41.0,
+   "y_m": 41.0,
+   "z_m": 2.6
+  },
+  "850-FN-001 Substation security fence posts": {
+   "group": "G850",
+   "plan_area_m2": 0.6,
+   "surface_m2": 54.6,
+   "volume_m3": 1.34,
+   "x_m": 41.1,
+   "y_m": 41.1,
+   "z_m": 2.8
+  },
+  "900-BD-001 MCC & control room - walls": {
+   "group": "G900",
+   "plan_area_m2": 5.1,
+   "surface_m2": 321.6,
+   "volume_m3": 22.95,
+   "x_m": 10.0,
+   "y_m": 7.0,
+   "z_m": 4.5
+  },
+  "910-CP-001 Car park (asphalt)": {
+   "group": "G910",
+   "plan_area_m2": 816.0,
+   "surface_m2": 1658.0,
+   "volume_m3": 163.2,
+   "x_m": 48.0,
+   "y_m": 17.0,
+   "z_m": 0.2
+  },
+  "920-BD-001 Maintenance workshop - walls": {
+   "group": "G910",
+   "plan_area_m2": 25.2,
+   "surface_m2": 3040.9,
+   "volume_m3": 223.2,
+   "x_m": 36.0,
+   "y_m": 24.0,
+   "z_m": 14.0
+  },
+  "930 pipe spools & HDPE pipe stack": {
+   "group": "G910",
+   "plan_area_m2": 64.8,
+   "surface_m2": 208.7,
+   "volume_m3": 30.54,
+   "x_m": 12.0,
+   "y_m": 2.5,
+   "z_m": 1.8
+  },
+  "930-BD-001 Warehouse - walls": {
+   "group": "G910",
+   "plan_area_m2": 21.0,
+   "surface_m2": 1912.9,
+   "volume_m3": 139.5,
+   "x_m": 30.0,
+   "y_m": 20.0,
+   "z_m": 10.5
+  },
+  "930-LY-001 Laydown yard fence mesh": {
+   "group": "G910",
+   "plan_area_m2": 2.5,
+   "surface_m2": 551.0,
+   "volume_m3": 5.46,
+   "x_m": 37.0,
+   "y_m": 28.0,
+   "z_m": 2.2
+  },
+  "930-LY-001 Laydown yard fence posts": {
+   "group": "G910",
+   "plan_area_m2": 0.5,
+   "surface_m2": 37.7,
+   "volume_m3": 0.92,
+   "x_m": 37.1,
+   "y_m": 28.1,
+   "z_m": 2.4
+  },
+  "940-BD-001 Assay laboratory - walls": {
+   "group": "G940",
+   "plan_area_m2": 15.0,
+   "surface_m2": 1136.6,
+   "volume_m3": 82.5,
+   "x_m": 32.0,
+   "y_m": 18.0,
+   "z_m": 5.5
+  },
+  "950-PD-001 Return water": {
+   "group": "G950",
+   "plan_area_m2": 1334.0,
+   "surface_m2": 2263.1,
+   "volume_m3": 2293.1,
+   "x_m": 58.0,
+   "y_m": 23.0,
+   "z_m": 4.2
+  },
+  "950-PD-001 Return water pond HDPE liner": {
+   "group": "G950",
+   "plan_area_m2": 1383.0,
+   "surface_m2": 2982.1,
+   "volume_m3": 422.15,
+   "x_m": 58.6,
+   "y_m": 23.6,
+   "z_m": 4.5
+  },
+  "950-PD-001 Return water pond berm": {
+   "group": "G950",
+   "plan_area_m2": 2244.0,
+   "surface_m2": 3522.9,
+   "volume_m3": 2908.67,
+   "x_m": 68.0,
+   "y_m": 33.0,
+   "z_m": 4.5
+  },
+  "950-PP-010 Return water pump (duty)": {
+   "group": "G950",
+   "plan_area_m2": 2.0,
+   "surface_m2": 7.9,
+   "volume_m3": 0.49,
+   "x_m": 0.8,
+   "y_m": 2.1,
+   "z_m": 1.3
+  },
+  "950-PP-011 Return water pump (standby)": {
+   "group": "G950",
+   "plan_area_m2": 2.0,
+   "surface_m2": 7.9,
+   "volume_m3": 0.49,
+   "x_m": 0.8,
+   "y_m": 2.1,
+   "z_m": 1.3
+  },
+  "950-TSF-001 Crest road": {
+   "group": "G950",
+   "plan_area_m2": 168264.0,
+   "surface_m2": 26372.3,
+   "volume_m3": 785.28,
+   "x_m": 492.0,
+   "y_m": 342.0,
+   "z_m": 0.1
+  },
+  "950-TSF-001 Decant (supernatant) pond": {
+   "group": "G950",
+   "plan_area_m2": 9120.0,
+   "surface_m2": 14350.6,
+   "volume_m3": 573.03,
+   "x_m": 120.0,
+   "y_m": 76.0,
+   "z_m": 0.1
+  },
+  "950-TSF-001 Deposited tailings (beach)": {
+   "group": "G950",
+   "plan_area_m2": 156784.0,
+   "surface_m2": 264367.5,
+   "volume_m3": 1163093.33,
+   "x_m": 478.0,
+   "y_m": 328.0,
+   "z_m": 18.5
+  },
+  "950-TSF-001 HDPE liner (floor + upstream face)": {
+   "group": "G950",
+   "plan_area_m2": 157429.4,
+   "surface_m2": 324386.9,
+   "volume_m3": 62264.43,
+   "x_m": 478.8,
+   "y_m": 328.8,
+   "z_m": 18.9
+  },
+  "950-TSF-001 Perimeter embankment (Stage 1, rockfill/earthfill)": {
+   "group": "G950",
+   "plan_area_m2": 270000.0,
+   "surface_m2": 343497.4,
+   "volume_m3": 1584007.72,
+   "x_m": 600.0,
+   "y_m": 450.0,
+   "z_m": 18.9
+  },
+  "960-CP-001 car park markings": {
+   "group": "G960",
+   "plan_area_m2": 15.6,
+   "surface_m2": 39.2,
+   "volume_m3": 0.47,
+   "x_m": 62.6,
+   "y_m": 5.0,
+   "z_m": 0.0
+  },
+  "960-FN-001 Camp perimeter fence mesh": {
+   "group": "G960",
+   "plan_area_m2": 6.4,
+   "surface_m2": 1221.5,
+   "volume_m3": 12.08,
+   "x_m": 90.0,
+   "y_m": 76.0,
+   "z_m": 1.9
+  },
+  "960-FN-001 Camp perimeter fence posts": {
+   "group": "G960",
+   "plan_area_m2": 1.1,
+   "surface_m2": 76.3,
+   "volume_m3": 1.86,
+   "x_m": 90.1,
+   "y_m": 76.1,
+   "z_m": 2.1
+  },
+  "960-GY-001 Gym & recreation room - walls": {
+   "group": "G960",
+   "plan_area_m2": 10.8,
+   "surface_m2": 554.1,
+   "volume_m3": 39.48,
+   "x_m": 14.0,
+   "y_m": 11.0,
+   "z_m": 6.2
+  },
+  "960-LD-001 Laundry - walls": {
+   "group": "G960",
+   "plan_area_m2": 5.2,
+   "surface_m2": 266.8,
+   "volume_m3": 18.9,
+   "x_m": 12.0,
+   "y_m": 5.5,
+   "z_m": 3.6
+  },
+  "960-MH-001 Wet mess, kitchen & dining hall - walls": {
+   "group": "G960",
+   "plan_area_m2": 16.2,
+   "surface_m2": 880.5,
+   "volume_m3": 63.15,
+   "x_m": 26.0,
+   "y_m": 14.0,
+   "z_m": 6.5
+  },
+  "960-PL-001 Pool fence (glass)": {
+   "group": "G960",
+   "plan_area_m2": 2.2,
+   "surface_m2": 139.3,
+   "volume_m3": 2.69,
+   "x_m": 18.0,
+   "y_m": 10.0,
+   "z_m": 1.2
+  },
+  "960-RC-001 Camp reception & administration - walls": {
+   "group": "G960",
+   "plan_area_m2": 5.7,
+   "surface_m2": 289.3,
+   "volume_m3": 20.52,
+   "x_m": 12.0,
+   "y_m": 7.0,
+   "z_m": 3.6
+  },
+  "960-SC-001 Multi-sports court surface": {
+   "group": "G960",
+   "plan_area_m2": 416.0,
+   "surface_m2": 840.4,
+   "volume_m3": 41.6,
+   "x_m": 26.0,
+   "y_m": 16.0,
+   "z_m": 0.1
+  },
+  "960-SC-001 court fence mesh": {
+   "group": "G960",
+   "plan_area_m2": 1.7,
+   "surface_m2": 575.1,
+   "volume_m3": 5.71,
+   "x_m": 26.0,
+   "y_m": 16.0,
+   "z_m": 3.4
+  },
+  "960-SC-001 court fence posts": {
+   "group": "G960",
+   "plan_area_m2": 0.3,
+   "surface_m2": 39.0,
+   "volume_m3": 0.96,
+   "x_m": 26.1,
+   "y_m": 16.1,
+   "z_m": 3.6
+  },
+  "970 airside path & landside car park": {
+   "group": "G970",
+   "plan_area_m2": 1053.2,
+   "surface_m2": 2172.2,
+   "volume_m3": 201.52,
+   "x_m": 49.0,
+   "y_m": 132.2,
+   "z_m": 0.3
+  },
+  "970 car park markings": {
+   "group": "G970",
+   "plan_area_m2": 5.4,
+   "surface_m2": 13.6,
+   "volume_m3": 0.16,
+   "x_m": 20.1,
+   "y_m": 5.0,
+   "z_m": 0.0
+  },
+  "970 graded runway strip & end safety areas": {
+   "group": "G970",
+   "plan_area_m2": 318000.0,
+   "surface_m2": 636544.8,
+   "volume_m3": 38160.0,
+   "x_m": 2120.0,
+   "y_m": 150.0,
+   "z_m": 0.1
+  },
+  "970 runway markings (threshold, designators 09/27, centreline, aiming points, edges)": {
+   "group": "G970",
+   "plan_area_m2": 6304.5,
+   "surface_m2": 12848.8,
+   "volume_m3": 126.09,
+   "x_m": 2000.0,
+   "y_m": 28.8,
+   "z_m": 0.0
+  },
+  "970 runway shoulders": {
+   "group": "G970",
+   "plan_area_m2": 72000.0,
+   "surface_m2": 144610.8,
+   "volume_m3": 10800.0,
+   "x_m": 2000.0,
+   "y_m": 36.0,
+   "z_m": 0.1
+  },
+  "970 terminal car park vehicle 1": {
+   "group": "G970",
+   "plan_area_m2": 12.6,
+   "surface_m2": 40.1,
+   "volume_m3": 9.06,
+   "x_m": 1.9,
+   "y_m": 4.6,
+   "z_m": 1.4
+  },
+  "970 terminal car park vehicle 1 wheels": {
+   "group": "G970",
+   "plan_area_m2": 0.7,
+   "surface_m2": 5.3,
+   "volume_m3": 0.38,
+   "x_m": 1.9,
+   "y_m": 3.5,
+   "z_m": 0.7
+  },
+  "970 terminal car park vehicle 2": {
+   "group": "G970",
+   "plan_area_m2": 12.6,
+   "surface_m2": 40.1,
+   "volume_m3": 9.06,
+   "x_m": 1.9,
+   "y_m": 4.6,
+   "z_m": 1.4
+  },
+  "970 terminal car park vehicle 2 wheels": {
+   "group": "G970",
+   "plan_area_m2": 0.7,
+   "surface_m2": 5.3,
+   "volume_m3": 0.38,
+   "x_m": 1.9,
+   "y_m": 3.5,
+   "z_m": 0.7
+  },
+  "970 terminal car park vehicle 3": {
+   "group": "G970",
+   "plan_area_m2": 12.6,
+   "surface_m2": 40.1,
+   "volume_m3": 9.06,
+   "x_m": 1.9,
+   "y_m": 4.6,
+   "z_m": 1.4
+  },
+  "970 terminal car park vehicle 3 wheels": {
+   "group": "G970",
+   "plan_area_m2": 0.7,
+   "surface_m2": 5.3,
+   "volume_m3": 0.38,
+   "x_m": 1.9,
+   "y_m": 3.5,
+   "z_m": 0.7
+  },
+  "970 terminal car park vehicle 4": {
+   "group": "G970",
+   "plan_area_m2": 12.6,
+   "surface_m2": 40.1,
+   "volume_m3": 9.06,
+   "x_m": 1.9,
+   "y_m": 4.6,
+   "z_m": 1.4
+  },
+  "970 terminal car park vehicle 4 wheels": {
+   "group": "G970",
+   "plan_area_m2": 0.7,
+   "surface_m2": 5.3,
+   "volume_m3": 0.38,
+   "x_m": 1.9,
+   "y_m": 3.5,
+   "z_m": 0.7
+  },
+  "970-AGL runway edge lights": {
+   "group": "G970",
+   "plan_area_m2": 4.6,
+   "surface_m2": 14.4,
+   "volume_m3": 0.63,
+   "x_m": 1980.3,
+   "y_m": 32.3,
+   "z_m": 0.3
+  },
+  "970-AP-001 Apron (concrete)": {
+   "group": "G970",
+   "plan_area_m2": 7200.0,
+   "surface_m2": 14472.0,
+   "volume_m3": 1440.0,
+   "x_m": 120.0,
+   "y_m": 60.0,
+   "z_m": 0.2
+  },
+  "970-AR-001 ARFF & airport equipment shed - walls": {
+   "group": "G970",
+   "plan_area_m2": 15.0,
+   "surface_m2": 1001.8,
+   "volume_m3": 72.3,
+   "x_m": 22.0,
+   "y_m": 14.0,
+   "z_m": 7.5
+  },
+  "970-FN-001 Airside perimeter fence mesh": {
+   "group": "G970",
+   "plan_area_m2": 94.0,
+   "surface_m2": 20877.4,
+   "volume_m3": 206.89,
+   "x_m": 2130.0,
+   "y_m": 230.0,
+   "z_m": 2.2
+  },
+  "970-FN-001 Airside perimeter fence posts": {
+   "group": "G970",
+   "plan_area_m2": 3.2,
+   "surface_m2": 247.8,
+   "volume_m3": 6.07,
+   "x_m": 2130.1,
+   "y_m": 230.1,
+   "z_m": 2.4
+  },
+  "970-RW-001 Runway 09/27 (sealed)": {
+   "group": "G970",
+   "plan_area_m2": 60000.0,
+   "surface_m2": 120730.8,
+   "volume_m3": 10800.0,
+   "x_m": 2000.0,
+   "y_m": 30.0,
+   "z_m": 0.2
+  },
+  "970-TB-001 Air terminal - walls": {
+   "group": "G970",
+   "plan_area_m2": 12.6,
+   "surface_m2": 786.6,
+   "volume_m3": 56.7,
+   "x_m": 30.0,
+   "y_m": 12.0,
+   "z_m": 4.5
+  },
+  "970-TW-001 Taxiway (sealed)": {
+   "group": "G970",
+   "plan_area_m2": 1314.0,
+   "surface_m2": 2660.8,
+   "volume_m3": 236.52,
+   "x_m": 18.0,
+   "y_m": 73.0,
+   "z_m": 0.2
+  },
+  "Camp car park & bus bay (asphalt)": {
+   "group": "G000",
+   "plan_area_m2": 760.8,
+   "surface_m2": 1557.0,
+   "volume_m3": 152.16,
+   "x_m": 68.0,
+   "y_m": 12.5,
+   "z_m": 0.2
+  },
+  "Haul road (ROM ramp to site road)": {
+   "group": "G000",
+   "plan_area_m2": 840.0,
+   "surface_m2": 1717.6,
+   "volume_m3": 168.0,
+   "x_m": 84.0,
+   "y_m": 10.0,
+   "z_m": 0.2
+  },
+  "Haul truck tipping into ROM bin (90 t class, illustrative)": {
+   "group": "G100",
+   "plan_area_m2": 100.2,
+   "surface_m2": 384.5,
+   "volume_m3": 76.69,
+   "x_m": 5.6,
+   "y_m": 11.0,
+   "z_m": 9.6
+  },
+  "Haul truck tyres": {
+   "group": "G100",
+   "plan_area_m2": 13.8,
+   "surface_m2": 112.0,
+   "volume_m3": 29.2,
+   "x_m": 6.3,
+   "y_m": 8.3,
+   "z_m": 2.7
+  },
+  "L-260-13 SX bund sump to emergency pond (buried under the road)": {
+   "group": "G800",
+   "plan_area_m2": 6.7,
+   "surface_m2": 24.8,
+   "volume_m3": 1.21,
+   "x_m": 18.2,
+   "y_m": 13.6,
+   "z_m": 3.4
+  },
+  "L-950-04 Decant return line (floating, then over north embankment)": {
+   "group": "G950",
+   "plan_area_m2": 52.5,
+   "surface_m2": 176.2,
+   "volume_m3": 15.63,
+   "x_m": 0.4,
+   "y_m": 142.2,
+   "z_m": 18.4
+  },
+  "L-950-05 Return water to process water tank": {
+   "group": "G950",
+   "plan_area_m2": 25.7,
+   "surface_m2": 86.2,
+   "volume_m3": 6.36,
+   "x_m": 57.3,
+   "y_m": 26.5,
+   "z_m": 5.3
+  },
+  "L-950-06 Underdrain water to return water pond": {
+   "group": "G950",
+   "plan_area_m2": 72.3,
+   "surface_m2": 47.5,
+   "volume_m3": 2.35,
+   "x_m": 56.6,
+   "y_m": 14.7,
+   "z_m": 3.0
+  },
+  "Roads": {
+   "group": "G000",
+   "plan_area_m2": 3008.3,
+   "surface_m2": 6324.8,
+   "volume_m3": 541.49,
+   "x_m": 218.0,
+   "y_m": 242.0,
+   "z_m": 0.2
+  },
+  "Site access road (from public road, east)": {
+   "group": "G000",
+   "plan_area_m2": 888.0,
+   "surface_m2": 1857.4,
+   "volume_m3": 159.84,
+   "x_m": 222.0,
+   "y_m": 4.0,
+   "z_m": 0.2
+  },
+  "Slab A leach-CIP bunded slab": {
+   "group": "G000",
+   "plan_area_m2": 2269.5,
+   "surface_m2": 4596.3,
+   "volume_m3": 680.85,
+   "x_m": 51.0,
+   "y_m": 44.5,
+   "z_m": 0.3
+  },
+  "Slab B flotation & Cu concentrate slab": {
+   "group": "G000",
+   "plan_area_m2": 2813.0,
+   "surface_m2": 5701.6,
+   "volume_m3": 843.9,
+   "x_m": 97.0,
+   "y_m": 29.0,
+   "z_m": 0.3
+  },
+  "Slab D elution-regeneration-gold room slab": {
+   "group": "G000",
+   "plan_area_m2": 1248.0,
+   "surface_m2": 2538.6,
+   "volume_m3": 374.4,
+   "x_m": 39.0,
+   "y_m": 32.0,
+   "z_m": 0.3
+  },
+  "Slab E tails-SART-detox slab": {
+   "group": "G000",
+   "plan_area_m2": 1924.0,
+   "surface_m2": 3908.0,
+   "volume_m3": 577.2,
+   "x_m": 74.0,
+   "y_m": 26.0,
+   "z_m": 0.3
+  },
+  "Slab F leach feed thickener-lime-MCC slab": {
+   "group": "G000",
+   "plan_area_m2": 1283.7,
+   "surface_m2": 2610.5,
+   "volume_m3": 385.11,
+   "x_m": 33.0,
+   "y_m": 38.9,
+   "z_m": 0.3
+  },
+  "Slab G oxide Cu acid leach & CCD slab": {
+   "group": "G000",
+   "plan_area_m2": 2381.3,
+   "surface_m2": 4821.3,
+   "volume_m3": 714.4,
+   "x_m": 49.1,
+   "y_m": 48.5,
+   "z_m": 0.3
+  },
+  "Slab H Cu SX-EW slab": {
+   "group": "G000",
+   "plan_area_m2": 2518.5,
+   "surface_m2": 5101.5,
+   "volume_m3": 755.55,
+   "x_m": 73.0,
+   "y_m": 34.5,
+   "z_m": 0.3
+  },
+  "Slab I grinding / mill building slab": {
+   "group": "G000",
+   "plan_area_m2": 1900.0,
+   "surface_m2": 3750.5,
+   "volume_m3": 553.2,
+   "x_m": 50.0,
+   "y_m": 38.0,
+   "z_m": 0.3
+  },
+  "Slab J coarse ore stockpile pad": {
+   "group": "G000",
+   "plan_area_m2": 1156.0,
+   "surface_m2": 2352.8,
+   "volume_m3": 346.8,
+   "x_m": 34.0,
+   "y_m": 34.0,
+   "z_m": 0.3
+  },
+  "Slab K primary crusher slab": {
+   "group": "G000",
+   "plan_area_m2": 902.0,
+   "surface_m2": 1841.8,
+   "volume_m3": 270.6,
+   "x_m": 22.0,
+   "y_m": 41.0,
+   "z_m": 0.3
+  },
+  "Slab L reagents & water services": {
+   "group": "G000",
+   "plan_area_m2": 936.9,
+   "surface_m2": 1910.8,
+   "volume_m3": 281.07,
+   "x_m": 34.7,
+   "y_m": 27.0,
+   "z_m": 0.3
+  },
+  "Slab M workshop & warehouse aprons": {
+   "group": "G000",
+   "plan_area_m2": 612.5,
+   "surface_m2": 1290.1,
+   "volume_m3": 183.75,
+   "x_m": 75.0,
+   "y_m": 63.5,
+   "z_m": 0.3
+  },
+  "Slab N assay laboratory & sample receipt apron": {
+   "group": "G000",
+   "plan_area_m2": 1152.0,
+   "surface_m2": 2354.4,
+   "volume_m3": 345.6,
+   "x_m": 37.0,
+   "y_m": 35.0,
+   "z_m": 0.3
+  },
+  "Slab O camp pads & paths": {
+   "group": "G000",
+   "plan_area_m2": 6512.0,
+   "surface_m2": 13088.8,
+   "volume_m3": 1302.4,
+   "x_m": 88.0,
+   "y_m": 74.0,
+   "z_m": 0.2
+  },
+  "Substation access road": {
+   "group": "G000",
+   "plan_area_m2": 96.0,
+   "surface_m2": 204.6,
+   "volume_m3": 17.28,
+   "x_m": 32.0,
+   "y_m": 3.0,
+   "z_m": 0.2
+  },
+  "Substation yard gravel": {
+   "group": "G000",
+   "plan_area_m2": 1681.0,
+   "surface_m2": 3411.2,
+   "volume_m3": 504.3,
+   "x_m": 41.0,
+   "y_m": 41.0,
+   "z_m": 0.3
+  }
+ }
+}

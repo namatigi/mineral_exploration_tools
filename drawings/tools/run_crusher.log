@@ -1,0 +1,28 @@
+  project plan 33 objs 0.8s edges 1079 calib err 0.000 m
+  project side 26 objs 0.4s edges 634 calib err 0.000 m
+  project elev 23 objs 0.3s edges 447 calib err 0.000 m
+schedule [('100-PD-001', 'ROM pad (engineered fill)', '50 000 x 21 000 x 9 300', '-0.30 / +9.00'), ('100-PD-002', 'Haul truck ramp', '72 000 x 14 000 x 9 300', '-0.30 / +9.00'), ('100-WL-001', 'MSE tipping wall + parapet', '50 000 x 1 600 x 9 800', '+0.00 / +9.80'), ('100-BN-001', 'ROM bin (wear-lined)', '7 000 x 6 400 x 2 710', '+6.30 / +9.01'), ('100-GZ-001', 'Static grizzly, 11 bars', '6 140 x 6 400 x 250', '+9.00 / +9.25'), ('100-RK-001', 'Pedestal rock breaker', '5 450 x 6 350 x 3 999', '+8.80 / +12.80'), ('100-FE-001', 'Vibrating grizzly feeder', '2 570 x 6 246 x 1 437', '+5.21 / +6.65'), ('100-FE-001', 'Undersize bypass chute', '1 500 x 2 000 x 3 500', '+1.50 / +5.00'), ('100-CR-001', 'Jaw crusher + flywheels', '4 100 x 4 200 x 3 800', '+2.20 / +6.00'), ('100-CR-001', 'Crusher drive + V-belts', '3 100 x 1 200 x 1 800', '+2.20 / +4.00'), ('100-CR-001', 'Crusher discharge chute', '2 600 x 2 600 x 650', '+1.55 / +2.20'), ('100-CV-001', 'Crusher discharge conveyor', '3 350 x 21 041 x 3 600', '-0.02 / +3.58'), ('100-MG-001', 'Self-cleaning tramp magnet', '1 400 x 1 800 x 700', '+3.68 / +4.38'), ('100-MD-001', 'Metal detector', '1 600 x 350 x 1 700', '+3.30 / +5.00'), ('100-BD-001', 'Crusher building roof', '13 600 x 17 500 x 120', '+14.50 / +14.62'), ('100-HO-001', 'Monorail hoist', '1 200 x 1 600 x 1 000', '+12.40 / +13.40'), ('100-DC-001', 'Dust collector + stack', '2 500 x 3 850 x 11 800', '+0.20 / +12.00'), ('100-CB-001', 'Crusher operator cabin', '2 600 x 2 645 x 2 700', '+9.00 / +11.70'), ('100-EH-001', 'Crushing e-house (MCC)', '8 600 x 4 600 x 3 800', '+0.80 / +4.60'), ('100-TX-001', 'Area transformer', '2 200 x 2 290 x 2 400', '+0.20 / +2.60')]
+wrote CIP-100-GA-002
+  project plan 2 objs 0.0s edges 126 calib err 0.000 m
+  project side 2 objs 0.0s edges 12 calib err 0.000 m
+  project elev 2 objs 0.0s edges 64 calib err 0.000 m
+  project side 4 objs 0.0s edges 23 calib err 0.000 m
+  project plan 4 objs 0.0s edges 55 calib err 0.000 m
+  project elev 4 objs 0.0s edges 40 calib err 0.000 m
+  project side 4 objs 0.0s edges 29 calib err 0.000 m
+  project plan 4 objs 0.0s edges 47 calib err 0.000 m
+  project side 1 objs 0.0s edges 25 calib err 0.000 m
+  project plan 1 objs 0.0s edges 30 calib err 0.000 m
+wrote CIP-100-DE-001
+  project side 12 objs 0.2s edges 243 calib err 0.000 m
+  project elev 3 objs 0.0s edges 31 calib err 0.000 m
+  project elev 3 objs 0.3s edges 227 calib err 0.000 m
+  project side 3 objs 0.3s edges 131 calib err 0.000 m
+  project elev 3 objs 0.1s edges 54 calib err 0.000 m
+  project side 3 objs 0.0s edges 34 calib err 0.000 m
+  project plan 2 objs 0.3s edges 313 calib err 0.000 m
+  project plan 5 objs 0.1s edges 186 calib err 0.000 m
+  project elev 5 objs 0.1s edges 82 calib err 0.001 m
+  project elev 2 objs 0.0s edges 8 calib err 0.000 m
+  project side 2 objs 0.0s edges 8 calib err 0.000 m
+wrote CIP-100-DE-002

@@ -1,0 +1,28 @@
+SART bund NaHS net 16.4 m3, need 14.9 m3
+SART bund H2SO4 net 16.9 m3, need 14.9 m3
+  project plan 44 objs 0.5s edges 675 calib err 0.000 m
+  project elev 24 objs 0.3s edges 691 calib err 0.000 m
+  project elev 15 objs 0.2s edges 427 calib err 0.000 m
+  project side 28 objs 0.3s edges 232 calib err 0.000 m
+wrote CIP-600-GA-002
+SART bund NaHS net 16.4 m3, need 14.9 m3
+SART bund H2SO4 net 16.9 m3, need 14.9 m3
+  project elev 16 objs 0.1s edges 308 calib err 0.000 m
+  project plan 14 objs 0.1s edges 111 calib err 0.000 m
+  project elev 13 objs 0.1s edges 346 calib err 0.000 m
+  project plan 13 objs 0.2s edges 257 calib err 0.000 m
+  project elev 14 objs 0.1s edges 336 calib err 0.000 m
+  project elev 7 objs 0.1s edges 139 calib err 0.000 m
+wrote CIP-600-DE-001
+SART bund NaHS net 16.4 m3, need 14.9 m3
+SART bund H2SO4 net 16.9 m3, need 14.9 m3
+  project elev 7 objs 0.1s edges 198 calib err 0.000 m
+  project plan 7 objs 0.1s edges 213 calib err 0.000 m
+  project side 7 objs 0.1s edges 161 calib err 0.000 m
+  project elev 3 objs 0.0s edges 40 calib err 0.000 m
+  project side 6 objs 0.0s edges 68 calib err 0.000 m
+  project plan 6 objs 0.0s edges 54 calib err 0.000 m
+  project elev 7 objs 0.0s edges 89 calib err 0.000 m
+  project elev 4 objs 0.0s edges 48 calib err 0.000 m
+  project elev 9 objs 0.0s edges 135 calib err 0.000 m
+wrote CIP-600-DE-002

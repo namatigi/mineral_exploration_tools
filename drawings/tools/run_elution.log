@@ -1,0 +1,22 @@
+bund A net 19.2 m3, need 14.9 m3
+bund B net 15.6 m3, need 14.9 m3
+bund C net 73.9 m3, need 68.8 m3
+  project plan 58 objs 0.7s edges 1083 calib err 0.000 m
+  project elev 32 objs 0.2s edges 473 calib err 0.000 m
+  project side 21 objs 0.5s edges 800 calib err 0.000 m
+  project elev 19 objs 0.2s edges 228 calib err 0.000 m
+wrote CIP-400-GA-002
+bund A net 19.2 m3, need 14.9 m3
+bund B net 15.6 m3, need 14.9 m3
+bund C net 73.9 m3, need 68.8 m3
+  project elev 9 objs 0.1s edges 271 calib err 0.000 m
+  project plan 6 objs 0.2s edges 357 calib err 0.000 m
+  project elev 7 objs 0.1s edges 74 calib err 0.000 m
+  project plan 19 objs 0.4s edges 447 calib err 0.000 m
+  project elev 7 objs 0.4s edges 622 calib err 0.000 m
+  project plan 4 objs 0.2s edges 391 calib err 0.000 m
+  project side 5 objs 0.0s edges 61 calib err 0.000 m
+  project plan 7 objs 0.0s edges 58 calib err 0.000 m
+  project elev 4 objs 0.0s edges 30 calib err 0.000 m
+  project plan 4 objs 0.0s edges 59 calib err 0.000 m
+wrote CIP-400-DE-001

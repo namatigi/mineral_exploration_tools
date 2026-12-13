@@ -1,0 +1,18 @@
+  project plan 100 objs 1.4s edges 1852 calib err 0.000 m
+  project elev 73 objs 1.2s edges 1904 calib err 0.000 m
+  project side 47 objs 0.9s edges 641 calib err 0.000 m
+wrote CIP-200-GA-002
+  project elev 32 objs 0.6s edges 460 calib err 0.000 m
+  project elev 6 objs 0.1s edges 153 calib err 0.000 m
+  project plan 6 objs 0.1s edges 70 calib err 0.000 m
+  project elev 14 objs 0.3s edges 284 calib err 0.000 m
+  project plan 10 objs 0.0s edges 69 calib err 0.000 m
+  project elev 10 objs 0.0s edges 35 calib err 0.000 m
+wrote CIP-200-DE-001
+  project elev 23 objs 0.4s edges 368 calib err 0.000 m
+  project elev 6 objs 0.1s edges 167 calib err 0.000 m
+  project plan 8 objs 0.1s edges 157 calib err 0.000 m
+  project elev 6 objs 0.1s edges 278 calib err 0.000 m
+  project plan 5 objs 0.2s edges 373 calib err 0.000 m
+  project elev 2 objs 0.0s edges 13 calib err 0.000 m
+wrote CIP-200-DE-002

@@ -1,0 +1,21 @@
+[package]
+name = "zamex-gcs"
+description = "Ground-control station for zamex drone surveys: validate, upload, fly and log MAVLink missions (ArduPilot)"
+version.workspace = true
+edition.workspace = true
+rust-version = "1.88"
+
+[[bin]]
+name = "zamex-gcs"
+path = "src/main.rs"
+
+[features]
+default = ["serial"]
+# Telemetry radios (SiK etc.) on a serial port. On Linux this needs libudev-dev;
+# build with --no-default-features to leave it out.
+serial = ["mavlink/transport-direct-serial"]
+
+[dependencies]
+zamex-core = { path = "../zamex-core" }
+mavlink = { version = "0.21", default-features = false, features = ["std", "transport-tcp", "transport-udp", "dialect-common"] }
+clap = { version = "4.5", features = ["derive"] }

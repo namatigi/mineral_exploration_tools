@@ -1,0 +1,9 @@
+[package]
+name = "zamex-core"
+description = "Fast raster kernels and drone survey planning for the Zambia exploration toolkit (pure Rust, no Python)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+rayon = "1.10"

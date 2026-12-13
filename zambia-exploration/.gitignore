@@ -1,0 +1,10 @@
+.venv/
+target/
+__pycache__/
+*.so
+*.pyd
+.pytest_cache/
+# data is large and often licensed; keep it out of version control
+data/
+# ArduPilot SITL source and build (large, fetched by the README steps)
+third_party/

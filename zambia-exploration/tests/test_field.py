@@ -1,0 +1,180 @@
+"""Stage 2: sampling plan, field-record validation, anomalies, model feedback,
+and a whole synthetic field season end to end."""
+
+import geopandas as gpd
+import numpy as np
+import pandas as pd
+import pytest
+
+from zamex.demo.field_campaign import simulate_campaign
+from zamex.demo.synthetic import generate
+from zamex.field.anomaly import detect_anomalies
+from zamex.field.design import plan_soil_sampling
+from zamex.field.ids import is_valid_sample_id, make_sample_id
+from zamex.field.ingest import ingest_field_records, read_field_records
+from zamex.hub import Hub
+from zamex.pipeline import run_all
+
+
+@pytest.fixture(scope="module")
+def season(tmp_path_factory):
+    """Demo area at 400 m, modelled, with a sampling plan and a synthetic season."""
+    from conftest import DEMO_YAML
+    from zamex.config import Config
+
+    root = tmp_path_factory.mktemp("field")
+    cfg = Config.load(DEMO_YAML, overrides={
+        "root": str(root),
+        "area": {"resolution_m": 400},
+        "model": {"n_bags": 4, "n_estimators": 60, "n_folds": 4},
+        "field": {"line_spacing_m": 200, "station_spacing_m": 50, "max_targets": 2, "background_samples": 10},
+    })
+    generate(cfg, seed=3)
+    run_all(cfg, plan=False)
+    plan = plan_soil_sampling(cfg)
+    campaign = simulate_campaign(cfg, cfg.path("field") / "incoming", seed=5)
+    return cfg, plan, campaign
+
+
+def test_check_digit_catches_single_digit_typos():
+    sid = make_sample_id(4271)
+    assert is_valid_sample_id(sid)
+    for pos in range(2, len(sid)):
+        for d in "0123456789":
+            if d != sid[pos]:
+                assert not is_valid_sample_id(sid[:pos] + d + sid[pos + 1:]), (sid, pos, d)
+
+
+def test_plan_ids_duplicates_and_qc_schedule(season):
+    cfg, plan, _ = season
+    hub = Hub(cfg)
+    planned = hub.read_vector("planned_samples")
+    qc = hub.read_table("qc_inserts")
+    ids = list(planned["sample_id"]) + list(qc["sample_id"])
+    assert len(ids) == len(set(ids)) and all(is_valid_sample_id(s) for s in ids)
+    dups = planned[planned["qc_type"] == "field_duplicate"]
+    assert len(dups) == plan["routine"] // cfg.field.duplicate_every
+    originals = planned.set_index("sample_id")
+    for _, d in dups.iterrows():
+        assert originals.loc[d["duplicate_of"], "geometry"].equals(d.geometry), "a duplicate is taken at its original's site"
+    assert plan["background"] > 0 and set(qc["qc_type"]) == {"crm", "blank"}
+    for key in ("xlsform", "qfield", "gpx", "planned_csv"):
+        assert plan["files"][key].exists()
+
+
+def test_field_validation_catches_every_planted_mistake(season):
+    cfg, _, campaign = season
+    r = ingest_field_records(cfg, campaign["field_records"])
+    iss, inj = r["issues"], campaign["injected"]
+
+    def flagged(check, severity):
+        return set(iss[(iss["check"] == check) & (iss["severity"] == severity)]["sample_id"])
+
+    assert inj["no_depth"] in flagged("depth_cm", "error")
+    assert inj["twice"] in flagged("duplicate_submission", "error")
+    assert any(not is_valid_sample_id(s) for s in flagged("sample_id", "error"))
+    assert inj["far"] in flagged("location", "warning")
+    assert inj["bad_gps"] in flagged("gps_accuracy", "warning")
+    assert inj["road"] in flagged("contamination", "warning")
+    assert r["rejected"] == 4  # typo, missing depth, and both copies of the double submission
+    assert len(iss) == 7, iss  # nothing else was flagged
+    samples = Hub(cfg).read_vector("soil_samples")
+    assert samples.set_index("sample_id").loc[inj["road"], "contamination_flag"]
+
+
+def test_qfield_project_and_crew_edits(season, tmp_path):
+    """The generated QField project is consistent, and a crew's edits import correctly."""
+    import xml.etree.ElementTree as ET
+
+    from zamex.field.qfield_project import check_project
+    from zamex.field.schema import FIELDS
+
+    cfg, plan, _ = season
+    proj = plan["files"]["qfield"]
+    assert proj.suffix == ".qgs" and check_project(proj) == []
+    root = ET.parse(proj).getroot()
+    widgets = {f.get("name"): f.find("editWidget").get("type") for f in root.iter("field") if f.find("editWidget") is not None}
+    for f in FIELDS:
+        if f.kind in ("select_one", "select_multiple"):
+            assert widgets[f.name] == "ValueRelation", f.name
+        elif f.kind == "image":
+            assert widgets[f.name] == "ExternalResource", f.name
+        elif f.kind in ("integer", "decimal"):
+            assert widgets[f.name] == "Range", f.name
+    assert widgets["status"] == "ValueMap"
+    defaults = {d.get("field"): d.get("expression") for d in root.iter("default")}
+    assert "@position_coordinate" in defaults["gps_lat"] and "@position_horizontal_accuracy" in defaults["gps_accuracy_m"]
+
+    # Crew edits in QField: three sites collected, one skipped, the rest untouched.
+    q = gpd.read_file(proj.parent / "samples.gpkg", layer="samples")
+    q = q[q["qc_type"] == "routine"].head(6).copy()
+    q["status"] = ["collected", "collected", "collected", "skipped", "planned", "planned"]
+    filled = {"sample_type": "soil", "collector": "M. Banda", "horizon": "B", "depth_cm": 30, "munsell": "7.5YR 5/6",
+              "sieve_fraction": "lt180um", "gps_accuracy_m": 4.0, "collected_at": "2026-06-01 09:15:00"}
+    for col, val in filled.items():
+        q.loc[q["status"] == "collected", col] = val
+    q["contamination"] = ["{none}", "{road,village}", "{none}", None, None, None]
+    q.loc[q["status"] == "collected", "gps_lat"] = q["planned_lat"] + 0.00005   # ~5.5 m north of plan
+    q.loc[q["status"] == "collected", "gps_lon"] = q["planned_lon"]
+    path = tmp_path / "samples.gpkg"
+    q.to_file(path, layer="samples", driver="GPKG")
+
+    rec = read_field_records(path)
+    assert len(rec) == 3 and rec.attrs["skipped"] == 1
+    assert list(rec["contamination"]) == ["none", "road village", "none"]
+    np.testing.assert_allclose(rec["gps_latitude"], q.loc[q["status"] == "collected", "gps_lat"])
+
+    from zamex.field.ingest import validate_field_records
+
+    accepted, issues = validate_field_records(rec, cfg, Hub(cfg).read_vector("planned_samples"))
+    assert len(accepted) == 3, issues
+    assert accepted["distance_from_plan_m"].between(4, 7).all()
+    assert accepted["contamination_flag"].tolist() == [False, True, False]
+
+
+def test_anomaly_statistics_are_robust():
+    rng = np.random.default_rng(0)
+    v = 10 ** rng.normal(np.log10(35), 0.15, 300)
+    v[:12] = rng.uniform(400, 2000, 12)          # real anomalies
+    v[12] = 50_000                               # a contaminated sample near a smelter
+    excl = np.zeros(300, bool)
+    excl[12] = True
+    gdf = gpd.GeoDataFrame({"Cu_ppm": v}, geometry=gpd.points_from_xy(np.arange(300) * 100.0, np.zeros(300)),
+                           crs="EPSG:32735")
+    out, stats = detect_anomalies(gdf, "Cu_ppm", k=2.0, exclude=excl)
+    assert 30 < stats["background_ppm"] < 40
+    assert out["anomaly"][:12].all() and not out["anomaly"][12], "contaminated sample is not an anomaly"
+    assert stats["anomalies"] < 25  # few false positives from the background tail
+    assert not out["barren"][out["anomaly"]].any()
+
+
+def test_full_season_and_model_feedback(season):
+    """pXRF + lab → calibration → QA/QC → anomalies → retrain with soil positives."""
+    from zamex.field.workflow import calibrate_pxrf, ingest_lab, ingest_pxrf, run_qaqc, soil_anomalies
+    from zamex.model.prospectivity import run_model
+
+    cfg, _, c = season
+    ingest_field_records(cfg, c["field_records"])
+    px = ingest_pxrf(cfg, [c["pxrf"]])
+    assert "Cu" in px["elements"] and px["samples"] > 50
+    ingest_lab(cfg, [c["lab"]])
+
+    cal = calibrate_pxrf(cfg)["calibration"]["Cu"]
+    # Synthetic pXRF reads 30 % high: the lab~pXRF fit should find slope ~1, intercept ~log10(1/1.3).
+    assert cal["r2"] > 0.9 and 0.95 < cal["slope"] < 1.05
+    assert abs(cal["intercept"] - np.log10(1 / 1.3)) < 0.05
+
+    q = run_qaqc(cfg, c["crm_values"])["summary"]
+    # Raw pXRF fails the +/-20 % CRM check (reads 30 % high); calibrated and lab results pass.
+    assert q["pxrf_raw"]["crm"]["pass_rate_pct"] < 20, q
+    assert q["pxrf_calibrated"]["crm"]["pass_rate_pct"] >= 90 and q["lab"]["crm"]["pass_rate_pct"] >= 90, q
+    assert q["pxrf_calibrated"]["duplicates"]["n_checks"] > 0
+
+    a = soil_anomalies(cfg)
+    assert a["anomalies"] > 0 and a["map"].exists()
+    base = run_model(cfg)
+    cfg.model.extra_positive_layers = ["soil_anomalies"]
+    cfg.model.reliable_negative_layers = ["soil_barren"]
+    fed = run_model(cfg)
+    assert fed["positive_cells"] > base["positive_cells"]
+    assert fed["reliable_negative_cells"] > 0

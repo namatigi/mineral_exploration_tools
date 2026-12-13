@@ -1,0 +1,11 @@
+# zamex settings for ArduCopter SITL: what a pilot sets in Mission Planner or
+# QGroundControl before survey work. zamex-gcs checks these; it never changes them.
+FENCE_ENABLE 1
+FENCE_TYPE 3        # altitude + circle (the polygon fence is enforced by zamex-gcs)
+FENCE_ACTION 1      # RTL or land
+FENCE_ALT_MAX 100
+FENCE_RADIUS 1500
+BATT_FS_LOW_ACT 2   # RTL on low battery
+# Survey-size battery. The stock SITL quad has 3300 mAh (about 7 min), too small
+# for a 6 km sortie; set survey.max_sortie_m from YOUR aircraft's measured endurance.
+BATT_CAPACITY 10000

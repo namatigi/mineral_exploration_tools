@@ -1,0 +1,9 @@
+crm,element,value,unit
+ZMX-SOIL-A,Cu,1250,ppm
+ZMX-SOIL-A,Zn,380,ppm
+ZMX-SOIL-A,Au,250,ppb
+ZMX-SOIL-A,Fe,4.85,%
+ZMX-SOIL-B,cu,0.215,pct
+ZMX-SOIL-B,Au,1.2,g/t
+ZMX-SOIL-B,Pb,0.3,ppm
+ZMX-SOIL-B,As,85,ppm

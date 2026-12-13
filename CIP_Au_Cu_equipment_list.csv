@@ -1,0 +1,327 @@
+Tag,Description,Area,Size / rating,Service
+100-BD-001,Crusher building (open sided),100 Primary crushing,"13 x 17 m, 14.5 m",
+100-BN-001,ROM bin,100 Primary crushing,"~100 t live, 7.0 x 6.4 m top",truck dump pocket
+100-CR-001,Primary jaw crusher (single toggle),100 Primary crushing,"1,100 x 1,400 mm, 160 kW, CSS 150 mm",~220 t/h at 65% utilisation
+100-CV-001,Crusher discharge (sacrificial) conveyor,100 Primary crushing,"1250 mm belt, 21 m, 8 deg",jaw + grizzly U/S to stockpile conveyor
+100-DC-001,Crusher dust collector,100 Primary crushing,"pulse-jet, 25,000 m3/h","crusher, VGF and transfer dust"
+100-EH-001,Crushing e-house (MCC),100 Primary crushing,8 x 4 m,"jaw, VGF, conveyors"
+100-FE-001,Vibrating grizzly feeder,100 Primary crushing,1.5 m x 6.2 m,"feed crusher, bypass -125 mm fines"
+100-GZ-001,Static grizzly over ROM bin,100 Primary crushing,600 mm aperture,scalp oversize for rock breaker
+100-HO-001,Crusher monorail hoist,100 Primary crushing,25 t,jaw / VGF maintenance
+100-MD-001,Metal detector,100 Primary crushing,on 150-CV-001,protect SAG / stockpile
+100-MG-001,Self-cleaning tramp magnet,100 Primary crushing,"1.2 m belt, cross-belt",remove tramp steel
+100-RK-001,Pedestal rock breaker,100 Primary crushing,"boom reach ~8 m, 1,500 kg hammer",break oversize on static grizzly
+100-TX-001,Crushing area transformer,100 Primary crushing,2.0 MVA 11/0.69 kV,
+100-WL-001,Reinforced-earth (MSE) tipping wall + ROM pad,100 Primary crushing,"50 m face, +9 m, 12.5% ramp",direct tipping by haul trucks
+150-CV-001,Stockpile feed conveyor,150 Stockpile & reclaim,"1050 mm belt, 41 m, 15 deg",crushed ore to stockpile
+150-CV-002,SAG mill feed conveyor,150 Stockpile & reclaim,"1050 mm belt, 32 m, 14 deg","reclaim to SAG, weightometer"
+150-FE-001,Reclaim apron feeder 1 (in tunnel),150 Stockpile & reclaim,"1.2 m x 4 m, VSD",stockpile reclaim to SAG feed
+150-FE-002,Reclaim apron feeder 2 (in tunnel),150 Stockpile & reclaim,"1.2 m x 4 m, VSD",stockpile reclaim to SAG feed
+150-FE-003,Reclaim apron feeder 3 (in tunnel),150 Stockpile & reclaim,"1.2 m x 4 m, VSD",stockpile reclaim to SAG feed
+150-ST-001,Coarse ore stockpile (conical),150 Stockpile & reclaim,"~4,000 t total, ~1,500 t live","primary-crushed ore, -150 mm"
+150-TN-001,Reclaim tunnel (concrete) with escape shaft,150 Stockpile & reclaim,26 m x 3.2 m,
+150-WT-001,SAG feed belt weightometer,150 Stockpile & reclaim,,mill feed rate control
+160-BD-001,"Grinding mill building (portal frame, clad)",160 Grinding,"36 x 30.5 m, 20 m eaves",
+160-CN-001,Mill building overhead crane,160 Grinding,"50/10 t, 34 m span",liner & mill maintenance
+160-CR-001,Pebble crusher (cone),160 Grinding,"250 kW, CSS 12 mm",crush critical-size pebbles
+160-CV-003,Pebble conveyor (trommel O/S to crusher),160 Grinding,"850 mm belt, 17 m, 15 deg",SAG pebbles ~25 t/h
+160-CV-004,Crushed pebble conveyor,160 Grinding,"850 mm belt, 12 m, 14 deg",crushed pebbles north
+160-CV-005,Pebble return conveyor,160 Grinding,"850 mm belt, 57 m, 4 deg",crushed pebbles west
+160-CV-006,Pebble return transfer conveyor,160 Grinding,"850 mm belt, 16 m, 2 deg",crushed pebbles onto SAG feed conveyor
+160-CY-001,Hydrocyclone cluster,160 Grinding,"6 x 500 mm (4 operating, 2 standby)","classification, O/F P80 106 um"
+160-EH-001,Grinding e-house (11 kV VSDs + MCC),160 Grinding,12 x 5 m,SAG & ball mill VSDs
+160-ML-001,SAG mill,160 Grinding,"6.1 m dia x 3.2 m EGL, 1.6 MW, 12% balls","primary grinding, F80 ~150 mm"
+160-ML-002,Ball mill (overflow),160 Grinding,"4.3 m dia x 6.4 m EGL, 1.8 MW, 35% balls",secondary grinding to P80 106 um
+160-PB-001,Cyclone feed pumpbox,160 Grinding,4.2 x 10.4 x 3.6 m,SAG trommel U/S + ball mill discharge
+160-PP-001,Cyclone feed pump (duty),160 Grinding,centrifugal slurry pump,"to cyclone cluster, 900 m3/h"
+160-PP-002,Cyclone feed pump (standby),160 Grinding,centrifugal slurry pump,standby
+160-TX-001,Grinding auxiliaries transformer,160 Grinding,2.5 MVA 11/0.69 kV,
+160-TX-002,Mill VSD supply transformer,160 Grinding,"4.5 MVA 11/3.3 kV, 12-pulse",SAG & ball mill drives
+170-CN-001,Centrifugal gravity concentrator (semi-continuous),170 Gravity,"48-inch class, ~60 t/h, 37 kW",recover free gold from U/F bleed
+170-CN-002,Centrifugal gravity concentrator (semi-continuous),170 Gravity,"48-inch class, ~60 t/h, 37 kW",recover free gold from U/F bleed
+170-FN-001,"ILR security cage (CCTV, restricted access)",170 Gravity,11 x 11.4 m,gold security
+170-HP-001,ILR concentrate feed hopper,170 Gravity,"D2.0 m, cone bottom",batch ILR feed
+170-IL-001,"Intensive leach reactor (rotating drum, batch)",170 Gravity,"D1.6 x 4.2 m, ~1 t/batch","leach free gold, 24 h cycle"
+170-PP-001,Gravity concentrate transfer pump,170 Gravity,vertical spindle,conc to ILR feed hopper
+170-PP-031,ILR pregnant solution pump,170 Gravity,centrifugal slurry pump,to gold room EW cell 420-EW-003
+170-SC-001,Gravity scalping screen,170 Gravity,1.2 m x 3.6 m,"scalp +2 mm, O/S to pumpbox"
+170-SP-001,Cyclone underflow splitter (actuated gate),170 Gravity,,~30% U/F bleed to gravity
+170-ST-001,Gravity tower (2 levels),170 Gravity,"12.2 x 6 m, decks +3.6 / +8.0 m",inside mill building
+170-TK-001,Gravity concentrate collection tank,170 Gravity,D1.6 x 1.4 m,batch concentrate flushes
+170-TK-031,ILR leach solution tank (NaCN/NaOH/accelerant),170 Gravity,D2.2 x H2.4 m,intensive cyanidation of gravity concentrate
+170-TK-032,ILR pregnant solution tank,170 Gravity,D2.0 x H2.4 m,intensive cyanidation of gravity concentrate
+200-BL-001,Flotation air blower,200 Cu flotation,"multistage centrifugal, 35 kPa",low pressure air
+200-BL-002,Flotation air blower,200 Cu flotation,"multistage centrifugal, 35 kPa",low pressure air
+200-EH-001,Flotation e-house (MCC),200 Cu flotation,7 x 4 m,"flotation, Cu conc"
+200-FC-001,Rougher flotation tank cell 1,200 Cu flotation,25 m3 forced-air tank cell,Cu flotation
+200-FC-002,Rougher flotation tank cell 2,200 Cu flotation,25 m3 forced-air tank cell,Cu flotation
+200-FC-003,Rougher flotation tank cell 3,200 Cu flotation,25 m3 forced-air tank cell,Cu flotation
+200-FC-004,Rougher flotation tank cell 4,200 Cu flotation,25 m3 forced-air tank cell,Cu flotation
+200-FC-005,Scavenger flotation tank cell 1,200 Cu flotation,25 m3 forced-air tank cell,Cu flotation
+200-FC-006,Scavenger flotation tank cell 2,200 Cu flotation,25 m3 forced-air tank cell,Cu flotation
+200-FC-007,Scavenger flotation tank cell 3,200 Cu flotation,25 m3 forced-air tank cell,Cu flotation
+200-FC-008,Scavenger flotation tank cell 4,200 Cu flotation,25 m3 forced-air tank cell,Cu flotation
+200-FC-011,Cleaner flotation tank cell 1,200 Cu flotation,8 m3 tank cell,Cu flotation
+200-FC-012,Cleaner flotation tank cell 2,200 Cu flotation,8 m3 tank cell,Cu flotation
+200-FC-013,Cleaner flotation tank cell 3,200 Cu flotation,8 m3 tank cell,Cu flotation
+200-FC-021,Column flotation re-cleaner,200 Cu flotation,D2.4 x H10 m,final Cu concentrate
+200-FC-031,Oxide Cu flotation tank cell 1 (sulphidised),200 Cu flotation,"25 m3 tank cell, NaHS + xanthate",Cu flotation
+200-FC-032,Oxide Cu flotation tank cell 2 (sulphidised),200 Cu flotation,"25 m3 tank cell, NaHS + xanthate",Cu flotation
+200-FC-033,Oxide Cu flotation tank cell 3 (sulphidised),200 Cu flotation,"25 m3 tank cell, NaHS + xanthate",Cu flotation
+200-FC-034,Oxide Cu flotation tank cell 4 (sulphidised),200 Cu flotation,"25 m3 tank cell, NaHS + xanthate",Cu flotation
+200-PP-001,Flotation tails pump,200 Cu flotation,centrifugal slurry pump,flotation tails to leach feed thickener
+200-PP-002,Scavenger tails to oxide flotation pump,200 Cu flotation,centrifugal slurry pump,mode B/C: scav tails to NaHS conditioner
+200-PP-003,Oxide flotation tails pump,200 Cu flotation,centrifugal slurry pump,mode C: oxide tails to acid leach
+200-PP-011,Rougher concentrate pump,200 Cu flotation,centrifugal slurry pump,rougher conc to cleaners
+200-PP-012,Scavenger concentrate pump,200 Cu flotation,centrifugal slurry pump,scavenger conc recycle
+200-PP-013,Oxide concentrate pump,200 Cu flotation,centrifugal slurry pump,oxide conc to cleaner circuit
+200-PP-021,Final Cu concentrate pump,200 Cu flotation,centrifugal slurry pump,column conc to Cu conc thickener
+200-TK-001,Flotation conditioning tank,200 Cu flotation,D3.5 x H4.0 m,collector/frother conditioning
+200-TK-002,Sulphidisation conditioning tank (NaHS),200 Cu flotation,D3.5 x H4.0 m,controlled-potential sulphidisation of oxide Cu
+200-TK-003,NaHS dosing tank (sulphidisation),200 Cu flotation,D2.0 x H2.5 m,sulphidising reagent
+200-TX-001,Flotation area transformer,200 Cu flotation,2.0 MVA 11/0.69 kV,
+210-BD-001,Cu concentrate filter & storage shed,210 Cu concentrate,20 x 14 m,"~ 2,000 t live storage"
+210-FP-001,Cu concentrate pressure filter,210 Cu concentrate,"1.5 m plates, 28 chambers",conc moisture ~9%
+210-PP-001,Cu conc thickener underflow pump,210 Cu concentrate,centrifugal slurry pump,filter feed
+210-TH-001,Cu concentrate thickener,210 Cu concentrate,D8 m x 3.0 m sidewall,Cu concentrate
+250-PP-001,CCD1 underflow pump,250 Oxide Cu leach,centrifugal slurry pump,U/F to CCD2
+250-PP-002,CCD2 underflow pump,250 Oxide Cu leach,centrifugal slurry pump,U/F to CCD3
+250-PP-003,CCD3 underflow pump,250 Oxide Cu leach,centrifugal slurry pump,U/F to neutralisation
+250-PP-010,Neutralised residue pump,250 Oxide Cu leach,centrifugal slurry pump,to leach feed thickener -> CIP
+250-SP-001,Acid bund sump & pump (acid-resistant),250 Oxide Cu leach,0.9 x 0.9 m pit,bund drainage
+250-ST-001,Acid leach access stair tower,250 Oxide Cu leach,"4 x 7 m, 3 flights",access
+250-TH-001,CCD thickener 1 (PLS),250 Oxide Cu leach,D16 m x 3.5 m sidewall,O/F = PLS to SX
+250-TH-002,CCD thickener 2,250 Oxide Cu leach,D16 m x 3.5 m sidewall,counter-current wash
+250-TH-003,CCD thickener 3,250 Oxide Cu leach,D16 m x 3.5 m sidewall,"raffinate wash, U/F to neutralisation"
+250-TK-001,Acid leach tank 1 (rubber lined),250 Oxide Cu leach,D9.0 x H10.0 m,"H2SO4 leach of oxide Cu, pH 1.5-2.0"
+250-TK-002,Acid leach tank 2 (rubber lined),250 Oxide Cu leach,D9.0 x H10.0 m,"H2SO4 leach of oxide Cu, pH 1.5-2.0"
+250-TK-003,Acid leach tank 3 (rubber lined),250 Oxide Cu leach,D9.0 x H10.0 m,"H2SO4 leach of oxide Cu, pH 1.5-2.0"
+250-TK-010,Leach residue neutralisation tank (lime),250 Oxide Cu leach,D6.0 x H6.5 m,washed residue to pH 10.5 before cyanidation
+250-TK-030,Sulphuric acid storage tank (98%),250 Oxide Cu leach,"D5 x H5 m, ~180 t",acid make-up to leach
+260-CR-001,Tankhouse overhead crane,260 SX-EW,"10 t, 14.8 m span, 27 m runway",cathode harvest
+260-EH-001,Oxide Cu leach / SX-EW e-house (MCC),260 SX-EW,10 x 4 m,"acid leach, CCD, SX"
+260-EW-001,Copper electrowinning cells (28),260 SX-EW,"polymer concrete, 1 m2 SS blanks",LME Grade A cathode
+260-FF-001,SX foam deluge system,260 SX-EW,"AR-AFFF, concentrate tank + proportioner, 3 settler headers",SX fire protection
+260-FL-001,Electrolyte filters (2),260 SX-EW,D1.8 x 3.5 m,remove entrained organic
+260-HX-001,Electrolyte heat exchanger,260 SX-EW,plate type,rich/lean electrolyte
+260-MS-001,Extraction E1 mixer-settler,260 SX-EW,18 x 6 m settler + 2 mixers,Cu SX (LIX-type extractant)
+260-MS-002,Extraction E2 mixer-settler,260 SX-EW,18 x 6 m settler + 2 mixers,Cu SX (LIX-type extractant)
+260-MS-003,Strip S1 mixer-settler,260 SX-EW,18 x 6 m settler + 2 mixers,Cu SX (LIX-type extractant)
+260-PD-001,SX emergency spill pond (HDPE lined),260 SX-EW,"28 x 18 m, ~400 m3 to 0.5 m freeboard",SX bund spills + fire water
+260-PP-001,PLS feed pump,260 SX-EW,centrifugal slurry pump,PLS to E1
+260-PP-002,Raffinate pump,260 SX-EW,centrifugal slurry pump,raffinate to CCD wash & acid leach
+260-SM-001,Cathode stripping machine,260 SX-EW,,strip Cu from SS blanks
+260-SP-001,SX bund sump & pump,260 SX-EW,1.2 x 1.2 m pit,spills to emergency pond 260-PD-001
+260-TK-001,PLS tank,260 SX-EW,"D8 x H5 m, 250 m3",SX aqueous feed / return
+260-TK-002,Raffinate tank,260 SX-EW,"D8 x H5 m, 250 m3",SX aqueous feed / return
+260-TK-010,Loaded organic tank,260 SX-EW,D4 x H4.5 m,loaded organic surge
+260-TK-020,Electrolyte circulation tank,260 SX-EW,D4 x H4.5 m,EW cell feed
+260-TR-001,EW rectiformer,260 SX-EW,"30 kA, 70 V DC",tankhouse DC supply
+260-TX-001,Oxide Cu area transformer,260 SX-EW,2.0 MVA 11/0.69 kV,
+300-BL-001,Leach air blower,300 Leach,"rotary lobe, 1,200 Nm3/h",air sparging / DO control
+300-PP-001,Leach feed thickener underflow pump (duty),300 Leach,centrifugal slurry pump,thickener U/F to trash screen
+300-PP-002,Leach feed thickener underflow pump (standby),300 Leach,centrifugal slurry pump,standby
+300-PP-010,Lime slurry pump,300 Leach,centrifugal slurry pump,lime dosing ring main
+300-SC-001,Leach feed trash screen (linear),300 Leach,1.6 m x 4.0 m,remove wood fibre/plastics >0.8 mm
+300-SI-001,Quicklime silo with slaker feed,300 Leach,"D4 x H9 m, 150 t",lime for pH 10.5
+300-TH-001,Leach feed thickener (flotation tails),300 Leach,D20 m x 3.5 m sidewall,thicken flotation tails to ~50% solids
+300-TK-001,Leach tank 1,300 Leach,D13.0 x H14.0 m,"NaCN leach, air sparged, ~9 h"
+300-TK-002,Leach tank 2,300 Leach,D13.0 x H14.0 m,"NaCN leach, air sparged, ~9 h"
+300-TK-010,Lime slurry tank,300 Leach,D2.6 x H2.8 m,milk of lime 20% w/w
+310-PP-001,Loaded carbon transfer pump (CIP-1),310 CIP,vertical recessed-impeller pump,carbon transfer
+310-PP-002,Carbon transfer pump C2,310 CIP,vertical recessed-impeller pump,carbon transfer
+310-PP-003,Carbon transfer pump C3,310 CIP,vertical recessed-impeller pump,carbon transfer
+310-PP-004,Carbon transfer pump C4,310 CIP,vertical recessed-impeller pump,carbon transfer
+310-PP-005,Carbon transfer pump C5,310 CIP,vertical recessed-impeller pump,carbon transfer
+310-PP-006,Carbon transfer pump C6,310 CIP,vertical recessed-impeller pump,carbon transfer
+310-SC-001,"Interstage screen (vertical swept, 0.8 mm wedge wire)",310 CIP,D0.9 x 1.8 m basket,retain carbon
+310-SC-002,"Interstage screen (vertical swept, 0.8 mm wedge wire)",310 CIP,D0.9 x 1.8 m basket,retain carbon
+310-SC-003,"Interstage screen (vertical swept, 0.8 mm wedge wire)",310 CIP,D0.9 x 1.8 m basket,retain carbon
+310-SC-004,"Interstage screen (vertical swept, 0.8 mm wedge wire)",310 CIP,D0.9 x 1.8 m basket,retain carbon
+310-SC-005,"Interstage screen (vertical swept, 0.8 mm wedge wire)",310 CIP,D0.9 x 1.8 m basket,retain carbon
+310-SC-006,"Interstage screen (vertical swept, 0.8 mm wedge wire)",310 CIP,D0.9 x 1.8 m basket,retain carbon
+310-ST-001,Access stair tower (ground / CIP deck / leach deck),310 CIP,"6 x 4 m, 5 flights",access
+310-TK-001,CIP adsorption tank C1,310 CIP,D7.0 x H7.5 m,"carbon 15 g/L, ~1.3 h"
+310-TK-002,CIP adsorption tank C2,310 CIP,D7.0 x H7.5 m,"carbon 15 g/L, ~1.3 h"
+310-TK-003,CIP adsorption tank C3,310 CIP,D7.0 x H7.5 m,"carbon 15 g/L, ~1.3 h"
+310-TK-004,CIP adsorption tank C4,310 CIP,D7.0 x H7.5 m,"carbon 15 g/L, ~1.3 h"
+310-TK-005,CIP adsorption tank C5,310 CIP,D7.0 x H7.5 m,"carbon 15 g/L, ~1.3 h"
+310-TK-006,CIP adsorption tank C6,310 CIP,D7.0 x H7.5 m,"carbon 15 g/L, ~1.3 h"
+320-PP-001,Tails pump (duty),320 Tails,centrifugal slurry pump,tails to tails thickener
+320-PP-002,Tails pump (standby),320 Tails,centrifugal slurry pump,standby
+320-PP-011,Tails thickener underflow pump (duty),320 Tails,centrifugal slurry pump,U/F to detox
+320-PP-012,Tails thickener underflow pump (standby),320 Tails,centrifugal slurry pump,standby
+320-SC-001,Carbon safety screen,320 Tails,1.8 m x 3.6 m,recover fugitive carbon from tails
+320-TH-001,Tails thickener,320 Tails,D18 m x 3.5 m sidewall,"recover Cu-CN solution for SART, U/F to detox"
+320-TK-001,Cyanide detox tank (SO2/air),320 Tails,D5.0 x H6.0 m,WAD CN < 50 ppm to TSF
+320-TK-002,SMBS mixing tank,320 Tails,D2.2 x H2.6 m,sodium metabisulphite (SO2 source)
+400-CO-001,Acid wash column,400 Elution,"D1.8 x 6.5 m FRP, 5 t carbon",3% HCl wash (Ca/Mg scale)
+400-CO-002,"Elution column (AARL, with cold-cyanide Cu pre-strip)",400 Elution,"D1.4 x 9 m, 5 t carbon",Cu pre-strip then Au elution 120 C
+400-EH-001,Elution / gold room / services e-house (MCC),400 Elution,10 x 4 m,"elution, kiln, gold room, reagents, water"
+400-HT-001,Elution heater,400 Elution,1.2 MW,strip solution heating
+400-HX-001,Plate heat exchanger (recovery),400 Elution,gasketed plate,elution
+400-HX-002,Plate heat exchanger (primary),400 Elution,gasketed plate,elution
+400-SC-001,Loaded carbon screen,400 Elution,1.2 m x 2.4 m,dewater loaded carbon
+400-SP-001,Strip solution bund sump & pump,400 Elution,1.2 x 1.2 m pit,"bund drainage, returned to its own circuit"
+400-SP-002,Cyanide / caustic bund sump & pump,400 Elution,0.9 x 0.9 m pit,"bund drainage, returned to its own circuit"
+400-SP-003,Acid bund sump & pump (acid-resistant),400 Elution,0.9 x 0.9 m pit,"bund drainage, returned to its own circuit"
+400-TK-001,Barren strip solution tank,400 Elution,D3.5 x H6.5 m,elution solutions
+400-TK-002,Pregnant eluate tank,400 Elution,D3.5 x H6.5 m,elution solutions
+400-TK-003,Hydrochloric acid tank,400 Elution,D2.4 x H3.0 m,elution solutions
+400-TK-004,Caustic soda tank,400 Elution,D2.4 x H3.0 m,elution solutions
+400-TK-005,Cold-cyanide Cu strip solution tank,400 Elution,D2.4 x H3.0 m,elution solutions
+400-TX-001,Elution & services area transformer,400 Elution,2.0 MVA 11/0.69 kV,
+410-KN-001,Horizontal rotary carbon regeneration kiln,410 Regeneration,"D1.1 x 12 m, 250 kg/h",reactivate eluted carbon
+410-PP-001,Regenerated carbon pump,410 Regeneration,centrifugal slurry pump,carbon return to CIP-6
+410-SC-001,Kiln feed dewatering screen,410 Regeneration,0.9 m x 1.8 m,dewater eluted carbon
+410-SC-002,Regenerated carbon sizing screen,410 Regeneration,0.9 m x 1.8 m,remove carbon fines < 1.2 mm
+410-TK-001,Carbon quench tank,410 Regeneration,1.6 m cube,quench regenerated carbon
+410-TK-002,Regenerated carbon holding tank,410 Regeneration,D2.2 x H2.6 m,carbon return to CIP-6
+420-EW-001,Electrowinning cell,420 Gold room,"3.0 m3, 9 cathodes",Au from eluate
+420-EW-002,Electrowinning cell,420 Gold room,"3.0 m3, 9 cathodes",Au from eluate
+420-EW-003,ILR electrowinning cell (dedicated),420 Gold room,"1.5 m3, 6 cathodes",Au from ILR pregnant solution
+420-FN-001,Induction smelting furnace,420 Gold room,"100 kW, 60 L crucible",dore bullion (GOLD PRODUCT)
+420-OV-001,Calcining oven,420 Gold room,,dry/calcine EW sludge
+420-RC-001,EW rectifier,420 Gold room,"1,500 A",
+420-RC-002,EW rectifier,420 Gold room,"1,500 A",
+420-SF-001,Bullion safe,420 Gold room,,
+600-CH-001,Cu2S cake chute to bulk bags,600 SART,"3.4 x 1.4 m top, 3 bag spouts",filter cake discharge
+600-FP-001,Cu2S filter press,600 SART,"1.0 m plates, 24 chambers",Cu2S cake ~ 60-70% Cu (COPPER PRODUCT 2)
+600-PP-010,Cu2S thickener underflow pump,600 SART,centrifugal slurry pump,filter feed / seed recycle
+600-PP-020,Regenerated cyanide solution pump,600 SART,centrifugal slurry pump,NaCN recycle to leach
+600-RX-001,SART acidification / sulphidisation reactor,600 SART,D3.5 x H4.5 m,H2SO4 to pH 4.5 + NaHS
+600-RX-002,SART Cu2S precipitation reactor (seed recycle),600 SART,D3.5 x H4.5 m,"Cu2S growth, HCN in solution"
+600-RX-003,SART neutralisation reactor (lime),600 SART,D3.5 x H4.5 m,"pH 10.5, CN- regenerated, gypsum formed"
+600-SB-001,HCN vent gas scrubber (caustic),600 SART,D1.4 x 7 m packed column,HCN < 4.7 ppm at stack
+600-SP-001,NaHS bund sump & pump,600 SART,0.9 x 0.9 m pit,"bund drainage, returned to its own circuit"
+600-SP-002,Acid bund sump & pump (acid-resistant),600 SART,0.9 x 0.9 m pit,"bund drainage, returned to its own circuit"
+600-TH-001,Cu2S precipitate thickener (covered),600 SART,D7 m x 3.0 m sidewall,"Cu2S thickening, U/F recycle as seed"
+600-TH-002,Gypsum thickener,600 SART,D7 m x 3.0 m sidewall,"gypsum removal, O/F = regenerated NaCN solution"
+600-TK-001,SART feed tank,600 SART,D3.5 x H4.0 m,"tails thickener O/F, Cu-CN solution"
+600-TK-002,Regenerated cyanide solution tank,600 SART,D4.0 x H4.5 m,recycled NaCN to leach
+600-TK-010,NaHS storage tank,600 SART,D2.4 x H3.0 m,SART reagent
+600-TK-011,Sulphuric acid tank,600 SART,D2.4 x H3.0 m,SART reagent
+600-TK-012,SART lime slurry tank,600 SART,D2.4 x H2.8 m,neutralisation lime
+700-PP-001,Cyanide dosing pump (duty),700 Reagents,centrifugal slurry pump,NaCN to leach
+700-PP-002,Cyanide dosing pump (standby),700 Reagents,centrifugal slurry pump,standby
+700-TK-001,Cyanide mixing tank (solid NaCN),700 Reagents,D3.5 x H4.0 m,20% NaCN make-up
+700-TK-002,Cyanide storage tank,700 Reagents,D4.5 x H6 m,NaCN 20% w/v
+720-BB-011,PAX bulk bag breaker,720 Reagents,,
+720-BD-001,"Reagent shed (open south side, bunded floor)",720 Reagents,21 x 13 m,reagent make-up & dosing
+720-HP-001,"Flocculant powder make-up (bulk bag, screw feeder, wetting head)",720 Reagents,,powder flocculant
+720-IB-041,Antiscalant IBCs (2 x 1 m3),720 Reagents,,scale control in process / return water
+720-PP-001,"Flocculant dosing pump (conc, leach feed, CCD thickeners)",720 Reagents,centrifugal slurry pump,metering / progressive cavity
+720-PP-002,Flocculant dosing pump (tails/SART thickeners),720 Reagents,centrifugal slurry pump,metering / progressive cavity
+720-PP-011,PAX collector dosing pump,720 Reagents,centrifugal slurry pump,metering / progressive cavity
+720-PP-021,MIBC frother dosing pump,720 Reagents,centrifugal slurry pump,metering / progressive cavity
+720-PP-031,CuSO4 dosing pump,720 Reagents,centrifugal slurry pump,metering / progressive cavity
+720-PP-041,Antiscalant dosing pump,720 Reagents,centrifugal slurry pump,metering / progressive cavity
+720-TK-001,Flocculant mixing tank,720 Reagents,D3.0 x H3.2 m,0.5% flocculant make-up
+720-TK-002,Flocculant storage / dosing tank,720 Reagents,D3.4 x H3.8 m,aged flocculant 0.25-0.5%
+720-TK-011,PAX collector mixing tank,720 Reagents,D2.8 x H3.0 m,10% PAX solution make-up
+720-TK-012,PAX collector storage tank,720 Reagents,D3.0 x H3.5 m,xanthate collector
+720-TK-021,MIBC frother storage tank,720 Reagents,D2.2 x H2.6 m,frother (neat)
+720-TK-031,Copper sulphate mixing tank,720 Reagents,D2.2 x H2.6 m,CuSO4 catalyst for SO2/air detox
+800-PR-001,Pipe rack CIP - elution,800 Piping,"2-tier, 39 m",
+800-PR-002,Pipe rack SART - north,800 Piping,"2-tier, 44 m",
+800-PR-003,Pipe rack regeneration,800 Piping,"1-tier, 19 m",
+800-PR-004,Pipe rack SART,800 Piping,"2-tier, 33 m",
+800-PR-005,"Services pipe rack (reagents, gland water)",800 Piping,"1-tier, 163 m",
+800-PR-006,Reagent link rack (services zone to PR-03),800 Piping,"1-tier, 20 m",
+810-FM-001,Fire water ring main (buried) with 19 hydrants,810 Water services,DN200 HDPE,site fire protection
+810-PP-001,Electric fire pump,810 Water services,centrifugal slurry pump,"fire water, 250 m3/h @ 100 m"
+810-PP-002,Diesel fire pump,810 Water services,centrifugal slurry pump,"fire water, 250 m3/h @ 100 m (standby)"
+810-PP-003,Fire jockey pump,810 Water services,centrifugal slurry pump,keeps fire main pressurised
+810-PP-010,Gland seal water pump (duty),810 Water services,centrifugal slurry pump,gland water to slurry pumps
+810-PP-011,Gland seal water pump (standby),810 Water services,centrifugal slurry pump,standby
+810-SS,Safety showers & eyewash stations (8),810 Water services,tempered potable water,"reagent, acid, cyanide & SX areas"
+810-TK-001,Raw water tank (bottom 300 m3 reserved for fire water),810 Water services,"D11 x H8 m, ~750 m3",bore field raw water
+810-TK-002,Gland seal water tank,810 Water services,D3.5 x H4.0 m,filtered raw water for pump glands
+810-TK-003,Potable water tank,810 Water services,D3.0 x H3.2 m,"safety showers, buildings"
+810-WT-001,Potable water treatment plant (containerised UF/RO + chlorination),810 Water services,20 ft container,potable water
+850-BB-001,132 kV single busbar (tubular aluminium),850 Power,28 m,
+850-CAP-001,11 kV capacitor bank / tuned harmonic filter,850 Power,"3 MVAr, 5th harmonic",PF correction for VSDs & rectifier
+850-CB-001,132 kV SF6 circuit breakers (line + 2 transformer bays),850 Power,"1,250 A, 31.5 kA",
+850-CR-001,Substation control & relay room,850 Power,10 x 5 m,"protection, SCADA, batteries"
+850-CVT-001,132 kV capacitive voltage transformers (3),850 Power,,metering / protection
+850-DB-001,11 kV underground duct banks (concrete encased),850 Power,~620 m route,switchroom to area e-houses
+850-DS-001,132 kV motorised disconnectors (line + 2 transformer bays),850 Power,"1,250 A",
+850-FN-001,"Substation security fence (2.8 m, earthed)",850 Power,41 x 41 m,
+850-FT-001,Genset diesel tank (bunded),850 Power,27 m3,~24 h at full load
+850-GE-001,Emergency diesel generator (containerised),850 Power,"1.6 MVA, 11 kV",critical loads on grid failure
+850-GE-002,Emergency diesel generator (containerised),850 Power,"1.6 MVA, 11 kV",critical loads on grid failure
+850-GY-001,132 kV line termination gantry,850 Power,"15 m portal, 12 m span",
+850-LM-001,Lightning masts (4),850 Power,22 m,direct-stroke protection
+850-NER-001,Neutral earthing resistor,850 Power,"11 kV, 300 A, 10 s",
+850-NER-002,Neutral earthing resistor,850 Power,"11 kV, 300 A, 10 s",
+850-OHL-001,11 kV overhead line to TSF return water kiosk,850 Power,"11 kV, 7 poles",
+850-OHL-002,11 kV overhead line to bore field pumps,850 Power,"11 kV, 8 poles",
+850-SA-001,132 kV surge arresters (3 per bay),850 Power,,
+850-SR-001,Main 11 kV switchroom (e-house),850 Power,"18 x 8 m, 16-panel 11 kV board","incomers, bus section, feeders, genset incomers"
+850-TL-001,132 kV incoming transmission line (single circuit),850 Power,"lattice towers, ACSR conductor",grid connection
+850-TX-001,Main power transformer 132/11 kV ONAN (OLTC),850 Power,"20 MVA, Dyn11",N+1 supply to 11 kV switchboard
+850-TX-002,Main power transformer 132/11 kV ONAN (OLTC),850 Power,"20 MVA, Dyn11",N+1 supply to 11 kV switchboard
+900-BD-001,MCC & control room,900 Buildings,10 x 7 m,
+900-TX-001,Leach/CIP/tails area transformer (feeds MCC 900-BD-001),900 Buildings,2.5 MVA 11/0.69 kV,
+910-BD-001,"Administration building (offices, meeting, first aid, control of works)",910 Support buildings,"40 x 14 m, 2 storeys",~60 staff
+910-CP-001,Car park,910 Support buildings,"40 bays, LED lighting",staff & visitors
+910-GH-001,Gatehouse with boom gate & weighbridge provision,910 Support buildings,6 x 4 m,site access control
+910-KS-001,Support buildings kiosk substation,910 Support buildings,1 MVA 11/0.415 kV,"admin, workshop, warehouse"
+920-BD-001,"Maintenance workshop (mechanical, electrical, boilermaker bays)",920 Workshop,"36 x 24 m, 12 m eaves",
+920-CN-001,Workshop overhead crane,920 Workshop,"20 t, 23 m span",
+920-WB-001,Vehicle washdown bay with oil separator,920 Workshop,13 x 6.5 m,
+930-BD-001,"Warehouse (stores, pallet racking, issue counter)",930 Warehouse,"30 x 20 m, 9 m eaves",
+930-FL-001,Forklift,930 Warehouse,3 t,
+930-LY-001,Fenced laydown yard (gravel),930 Warehouse,37 x 28 m,"bulk spares, liners, pipe, cable"
+940-AAS-001,Atomic absorption spectrometers (2),940 Assay laboratory,,"Au, Cu, Ag in solutions & digests"
+940-BD-001,Assay laboratory building,940 Assay laboratory,"32 x 18 m, single storey","~400 samples/day: plant, grade control, carbon, solutions"
+940-BL-001,Balance room (micro & analytical balances),940 Assay laboratory,,bead weighing
+940-CF-001,Cupellation furnaces (2),940 Assay laboratory,"electric, 960 C",cupellation
+940-CR-001,Laboratory jaw crushers (2),940 Assay laboratory,P90 -2 mm,sample crushing
+940-DC-001,Sample preparation dust collector,940 Assay laboratory,"pulse-jet, 8,000 m3/h",
+940-FC-001,Fume cupboards (3) with roof exhaust fans,940 Assay laboratory,1.5 m,acid digests
+940-FF-001,Fire assay fusion furnaces (2),940 Assay laboratory,"electric, 1,100 C, 84-pot",lead fusion
+940-FM-001,Flux mixer,940 Assay laboratory,,
+940-GC-001,Gas cylinder store (ventilated cage),940 Assay laboratory,6 x 4 m,AAS / ICP gases
+940-ICP-001,ICP-OES,940 Assay laboratory,,"multi-element, Cu/As/Fe"
+940-OV-001,Sample drying ovens (4),940 Assay laboratory,"105 C, 1,000 L",sample drying
+940-PU-001,Ring mill pulverisers (4),940 Assay laboratory,"LM2 class, P90 75 um",sample pulverising
+940-SB-001,Fire assay fume scrubber & stack,940 Assay laboratory,"wet scrubber, 12 m stack",lead fume / litharge capture
+940-SP-001,Rotary sample divider,940 Assay laboratory,,sample splitting
+940-TK-001,Laboratory waste neutralisation tank,940 Assay laboratory,D2 x H2.2 m,acid / cyanide waste to tails
+950-BG-001,Decant pump barge,950 TSF & water,2 x 75 kW submersible,supernatant return water
+950-KS-001,TSF return water kiosk substation,950 TSF & water,500 kVA 11/0.69 kV,return water pumps
+950-MB-001,Groundwater monitoring bores (8),950 TSF & water,,seepage monitoring
+950-PD-001,Return water pond (HDPE lined),950 TSF & water,"68 x 33 m, ~3,000 m3",TSF decant + underdrain water
+950-PL-001,"Tailings pipeline, crest ring main and spigots",950 TSF & water,"DN250 HDPE, spigots @ 40 m",sub-aerial deposition
+950-PP-001,Tailings disposal pump (duty),950 TSF & water,centrifugal slurry pump,detoxified tails to TSF
+950-PP-002,Tailings disposal pump (standby),950 TSF & water,centrifugal slurry pump,standby
+950-PP-010,Return water pump (duty),950 TSF & water,centrifugal slurry pump,return water to process water tank
+950-PP-011,Return water pump (standby),950 TSF & water,centrifugal slurry pump,standby
+950-PP-020,Process water pump (duty),950 TSF & water,centrifugal slurry pump,process water to grinding & flotation
+950-PP-021,Process water pump (standby),950 TSF & water,centrifugal slurry pump,standby
+950-SP-001,Underdrain / seepage collection sump + pump,950 TSF & water,,toe drain & underdrain recovery
+950-TK-010,Process water tank,950 TSF & water,"D10 x H6 m, ~450 m3",return + raw make-up water
+950-TSF-001,"Tailings storage facility, Stage 1 paddock (HDPE lined, underdrained)",950 TSF & water,"600 x 450 m toe, 18 m high, ~2.3 Mm3","~3 years at 0.97 Mtpa, 1.35 t/m3"
+960-AB-001,"Accommodation blocks (12 x 2-storey, 16 ensuite rooms each)",960 Camp,24 x 3.4 m modules,192 rooms
+960-BB-001,BBQ & recreation shelter,960 Camp,16 x 9 m,
+960-CP-001,Camp car park & bus bay,960 Camp,25 bays + 2 coach bays,FIFO bus transfers
+960-FN-001,Camp perimeter fence & pedestrian gate,960 Camp,~330 m,
+960-GY-001,Gym & recreation room,960 Camp,14 x 11 m,
+960-KS-001,Camp kiosk substation,960 Camp,1.5 MVA 11/0.415 kV,camp power
+960-LD-001,Camp laundry,960 Camp,12 x 5.5 m,
+960-MH-001,"Wet mess, commercial kitchen & dining hall",960 Camp,"26 x 14 m, 200 seats",
+960-PL-001,Swimming pool with shade sail,960 Camp,12 x 5 m,
+960-RC-001,Camp reception & administration,960 Camp,12 x 7 m,
+960-SC-001,Multi-sports court (tennis / basketball),960 Camp,26 x 16 m,
+960-STP-001,Packaged sewage treatment plant (MBR),960 Camp,75 m3/d,treated effluent to dust suppression
+960-TK-001,Camp potable water tank,960 Camp,"D6 x H5 m, 140 m3",from 810-WT-001
+970-AGL-001,"Airfield ground lighting (edge, threshold, taxiway, PAPI, beacon)",970 Airstrip,pilot-activated,night FIFO operations
+970-AP-001,Apron (3 aircraft stands),970 Airstrip,120 x 60 m,
+970-AR-001,ARFF / airport equipment shed with fire tender,970 Airstrip,22 x 14 m,aerodrome emergency response
+970-FF-001,"Jet A-1 fuel facility (2 x 55 kL, filtration, loading)",970 Airstrip,2 x D3.2 x 14 m,aircraft refuelling
+970-FN-001,Airside security / fauna fence,970 Airstrip,"~4.7 km, 2.4 m",
+970-RW-001,"Runway 09/27 (sealed, Code 3C)",970 Airstrip,"2,000 x 30 m + 3 m shoulders",Dash 8-400 / F100 FIFO charter
+970-TB-001,"Air terminal (check-in, security screening, departure lounge)",970 Airstrip,30 x 12 m,~100 pax per flight
+970-TW-001,Taxiway,970 Airstrip,18 x 73 m,
+970-WS-001,Illuminated windsocks (2),970 Airstrip,,

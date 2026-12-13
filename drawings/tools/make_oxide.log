@@ -1,0 +1,12 @@
+acid bund net 113.9 m3, tank 98.2 m3, need 108.0 m3
+  project plan 22 objs 0.1s edges 163 calib err 0.000 m
+  project elev 6 objs 0.0s edges 56 calib err 0.000 m
+  project side 15 objs 0.0s edges 87 calib err 0.000 m
+  project plan 10 objs 0.4s edges 1283 calib err 0.000 m
+  project side 8 objs 0.0s edges 118 calib err 0.000 m
+  project side 4 objs 0.0s edges 44 calib err 0.000 m
+  project elev 4 objs 0.0s edges 36 calib err 0.000 m
+  project side 5 objs 0.0s edges 45 calib err 0.000 m
+  project plan 3 objs 0.0s edges 50 calib err 0.000 m
+  project side 2 objs 0.0s edges 17 calib err 0.200 m
+wrote CIP-250-DE-002
