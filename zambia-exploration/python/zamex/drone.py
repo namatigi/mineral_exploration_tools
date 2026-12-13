@@ -131,7 +131,7 @@ def grid_drone_survey(cfg: Config, path, value_col: str, lon_col: str = "lon", l
     name = name or f"drone_{value_col}_{path.stem}"
     out = write_raster(cfg.resolve(out_dir) / f"{name}.tif", grid, arr, [value_col])
     png = out.with_suffix(".png")
-    _quicklook(png, grid, arr, x, y, f"{name} ({value_col})")
+    quicklook(png, grid, arr, x, y, f"{name} ({value_col})")
     coverage = float(np.isfinite(arr).mean())
     Hub(cfg).register(
         name=name, kind="raster", source_path=str(path), stored_as=str(out), crs=cfg.crs,
@@ -143,7 +143,7 @@ def grid_drone_survey(cfg: Config, path, value_col: str, lon_col: str = "lon", l
             "min": float(np.nanmin(arr)), "max": float(np.nanmax(arr))}
 
 
-def _quicklook(path: Path, grid: Grid, arr: np.ndarray, x, y, title: str) -> None:
+def quicklook(path: Path, grid: Grid, arr: np.ndarray, x, y, title: str) -> None:
     xmin, ymin, xmax, ymax = grid.bounds
     fig, ax = plt.subplots(figsize=(7, 6))
     lo, hi = np.nanpercentile(arr, [2, 98])

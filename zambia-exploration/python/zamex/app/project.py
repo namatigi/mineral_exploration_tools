@@ -91,6 +91,10 @@ def columns_of(path: Path, layer: str | None = None) -> list[str]:
         import pandas as pd
 
         return list(pd.read_csv(path, nrows=0).columns)
+    if path.suffix.lower() == ".xyz":  # Geosoft line data: its channels
+        from zamex.geosoft import read_xyz
+
+        return [c for c in read_xyz(path).columns if c != "line"]
     import pyogrio
 
     return list(pyogrio.read_info(path, layer=layer)["fields"])
@@ -106,17 +110,40 @@ def layers_of(path: Path) -> list[str]:
 
 
 def add_data_file(cfg_path: Path, src: Path, kind_label: str, name: str | None = None, layer: str | None = None,
-                  field: str | None = None, lon_col: str | None = None, lat_col: str | None = None) -> str:
+                  field: str | None = None, lon_col: str | None = None, lat_col: str | None = None,
+                  crs: str | None = None, x_col: str | None = None, y_col: str | None = None) -> str:
     """Copy a data file into the project and register it in the configuration.
-    Returns the layer name used."""
+    Returns the layer name used.
+
+    Geosoft grids (.grd/.gxf) are used as they are, with their .grd.xml projection file; ``crs``
+    supplies the projection when they have none (geosoft.CRSNeeded is raised to ask for it).
+    Geosoft XYZ line data is gridded to a GeoTIFF: ``field`` is the channel, ``x_col``/``y_col``
+    the coordinates (guessed when not given) and ``crs`` their projection."""
+    from zamex import geosoft
+
     kind, sub, default_name, extra = DATA_KINDS[kind_label]
     cfg_path, src = Path(cfg_path), Path(src)
+    suffix = src.suffix.lower()
+    crs = geosoft.check_crs(crs) if crs else None
+    if suffix == ".gdb":
+        raise ValueError(f"{src.name} is a Geosoft database, a closed format. Add the XYZ export of the same data "
+                         "instead (contractors usually deliver it too; Oasis montaj: Database → Export → XYZ).")
+    if kind == "raster" and suffix in geosoft.LINE_SUFFIXES:
+        return _add_line_data(cfg_path, src, sub, slug(name or default_name or f"{field}_{src.stem}"), extra,
+                              field, crs, x_col, y_col)
+    if kind == "raster" and (geosoft.is_geosoft_grid(src) or suffix == ".gxf"):
+        if not geosoft.read_grid(src, crs).crs:  # check it reads, and that its projection is known
+            raise geosoft.CRSNeeded(src, geosoft.crs_from_metadata(src)[1])
+        if crs:
+            extra = {**extra, "crs": crs}
     raw = read_config(cfg_path)
     root = (cfg_path.parent / raw.get("root", "..")).resolve()
     dest_dir = root / "data" / "raw" / sub
     dest_dir.mkdir(parents=True, exist_ok=True)
     parts = [src.with_suffix(s) for s in SHAPEFILE_PARTS if src.with_suffix(s).exists()] \
         if src.suffix.lower() == ".shp" else [src]
+    if suffix == ".grd":  # Oasis montaj keeps the projection in <grid>.grd.xml
+        parts += [p for p in src.parent.glob("*") if p.name.lower() in (src.name.lower() + ".xml", src.name.lower() + ".gi")]
     for part in parts:
         if part.resolve() != (dest_dir / part.name).resolve():
             shutil.copy2(part, dest_dir / part.name)
@@ -174,6 +201,51 @@ def register_rasters(cfg_path: Path, paths, source: str, licence: str = "") -> l
     raw["layers"] = layers
     write_config(cfg_path, raw)
     return names
+
+
+def _add_line_data(cfg_path: Path, src: Path, sub: str, layer_name: str, extra: dict, channel: str | None,
+                   crs: str | None, x_col: str | None, y_col: str | None) -> str:
+    """Grid one channel of Geosoft XYZ line data into the project and add the grid as a raster layer."""
+    import numpy as np
+
+    from zamex import geosoft
+    from zamex.config import Config
+    from zamex.drone import quicklook
+    from zamex.rasters import write_raster
+
+    cfg = Config.load(cfg_path)
+    df = geosoft.read_xyz(src)
+    channels = [c for c in df.columns if c != "line"]
+    gx, gy = geosoft.guess_xy(channels)
+    x_col, y_col = x_col or gx, y_col or gy
+    if not (x_col and y_col):
+        raise ValueError(f"choose the coordinate channels; {src.name} has {channels}")
+    if not channel:
+        raise ValueError(f"choose the channel to grid; {src.name} has {channels}")
+    if crs is None:
+        xs, ys = (df[c].to_numpy(dtype=float, na_value=np.nan) for c in (x_col, y_col))
+        if not geosoft.looks_geographic(xs, ys):
+            raise geosoft.CRSNeeded(src)
+        crs = "EPSG:4326"
+    grid, arr, info = geosoft.grid_lines(df, x_col, y_col, channel, crs, target_crs=cfg.crs)
+    root = cfg.root
+    dest_dir = root / "data" / "raw" / sub
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    if src.resolve() != (dest_dir / src.name).resolve():
+        shutil.copy2(src, dest_dir / src.name)  # keep the original line data with the project
+    out = write_raster(dest_dir / f"{layer_name}.tif", grid, arr, [channel])
+    quicklook(out.with_suffix(".png"), grid, arr, info["x"], info["y"], f"{layer_name} ({channel})")
+    print(f"{src.name}: {info['readings']:,} readings on {info['lines']} lines → {grid.height} x {grid.width} cells "
+          f"at {info['cell_m']:g} m (search radius {info['radius_m']:g} m) → {out.name}")
+
+    raw = read_config(cfg_path)
+    layers = raw.setdefault("layers", {})
+    rasters = [r for r in layers.get("rasters", []) if r.get("name") != layer_name]
+    rasters.append({"name": layer_name, "path": out.relative_to(root).as_posix(), **extra,
+                    "source": f"gridded in zamex Desktop from {src.name} (channel {channel}, {info['cell_m']:g} m IDW)"})
+    layers["rasters"] = rasters
+    write_config(cfg_path, raw)
+    return layer_name
 
 
 def layer_rows(cfg_path: Path) -> list[dict]:

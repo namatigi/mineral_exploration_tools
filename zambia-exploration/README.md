@@ -38,6 +38,7 @@ zambia-exploration/
 │   ├── model/          PU-bagging prospectivity model, spatial CV, targets
 │   ├── mission.py      targets → drone survey plans (QGC .waypoints) + geofence CSVs
 │   ├── drone.py        flight logs → hub; drone sensor surveys → gridded GeoTIFFs
+│   ├── geosoft.py      Geosoft/Oasis montaj grids (.grd, .gxf) and XYZ line data
 │   ├── field/          stage 2: schema, sample IDs, sampling plans, forms, field import,
 │   │                   pXRF/lab import, QA/QC, soil anomalies
 │   ├── demo/           synthetic Copperbelt-style data
@@ -56,7 +57,7 @@ zamex Desktop is a window over everything below, for geologists and field teams 
 | Page | What you do there |
 |---|---|
 | Start | Run the demo (a synthetic project), create a new project, open a recent one |
-| Project & data | Set the study area and commodity; **Add data file…** copies a map, grid or occurrence list into the project and registers it, asking which column holds what; see what's loaded in the data hub. **Sentinel-2:** **Start Earth Engine export** (`s2-export`) and **Compute indices from download…** (`s2-indices`), which also adds iron oxide, clay/hydroxyl and NDVI to the data layers |
+| Project & data | Set the study area and commodity; **Add data file…** copies a map, grid or occurrence list into the project and registers it, asking which column holds what. It also takes Geosoft grids (`.grd`, `.gxf`) and grids Geosoft XYZ line data. See what's loaded in the data hub. **Sentinel-2:** **Start Earth Engine export** (`s2-export`) and **Compute indices from download…** (`s2-indices`), which also adds iron oxide, clay/hydroxyl and NDVI to the data layers |
 | Prospectivity | Load data → build features → train; model quality, the prospectivity map and the ranked targets |
 | Drone survey | Flight plans per target, **Check flight plans** (the same safety checks as `zamex-gcs`), and a ready-to-copy `zamex-gcs fly` command |
 | Drone data | **Import flight logs…** (`ingest-flight`) and **Grid a sensor survey…** (`grid-drone`, asking which column to grid); the flights, flights logged per target against the plans, and each gridded survey's map |
@@ -139,6 +140,28 @@ cargo test --workspace --exclude zamex-py   # Rust tests, including flights agai
    Or run `zamex run` to do ingest, features, train and plan-missions in one go.
 
 4. **Earth Engine setup** (once): `uv pip install --python .venv/bin/python -e ".[gee]"`, then `earthengine authenticate`, then set `satellite.gee_project` in the config.
+
+### Geosoft (Oasis montaj) survey data
+
+Airborne magnetic, radiometric and gravity surveys are usually delivered in Geosoft formats. zamex reads them without Oasis montaj:
+
+| File | What zamex does with it |
+|---|---|
+| `.grd` grid (Oasis montaj binary, compressed or not) | Used directly as a raster layer: put its path in `layers.rasters`. The map projection comes from the `<grid>.grd.xml` next to it. |
+| `.gxf` grid (Geosoft exchange format, text) | The same. |
+| `.xyz` line data (the XYZ export of a survey database) | `zamex import-geosoft` grids one channel to a GeoTIFF. |
+| `.gdb` database | Can't be read: it's a closed format. Ask the contractor for the XYZ export of the same data (they usually deliver it anyway), or export it in Oasis montaj (Database → Export → XYZ). |
+
+```bash
+.venv/bin/zamex import-geosoft --info --input MAG_TMI.grd             # size, cell, projection, value range
+.venv/bin/zamex import-geosoft --input MAG_TMI.grd                    # → data/raw/geophysics/<name>.tif + .png
+.venv/bin/zamex import-geosoft --input survey.xyz --channel MAG --crs EPSG:20935
+```
+
+- **Map projection:** zamex reads it from the `.grd.xml` file (an EPSG code, or a name such as "Arc 1950 / UTM zone 35S"). When a file has none, or a name zamex can't match, it stops and asks; give it with `--crs`, or with `crs:` on the layer in the config. Older Zambian surveys are usually Arc 1950 / UTM zone 35S (EPSG:20935), sometimes zone 34S or 36S. Newer ones are usually WGS 84 / UTM zone 35S (EPSG:32735).
+- **Line data gridding:** the cell size defaults to a quarter of the line spacing and the search radius to 0.75 × the line spacing, both measured from the data (tie lines are ignored). Override them with `--cell` and `--radius`. The gridding is inverse-distance weighting (the Rust kernel used for drone data), which can leave a slight striped texture along the lines. For final interpretation maps, prefer the contractor's grids, which are usually minimum-curvature.
+- **Rotated grids** are resampled to north-up when converted to GeoTIFF. Used directly as layers, they go straight onto the model grid.
+- **Checked against real files:** the reader decodes the Oasis montaj test grids from the harmonica project (every storage type, compressed and rotated) and Geosoft's own example grids, matching the minimum and maximum Oasis montaj stored with them. To run those checks, download the samples listed in `tests/test_geosoft.py` to `data/samples/geosoft/`; without them those tests are skipped.
 
 ## How the model works
 
@@ -413,5 +436,6 @@ Only ArduPilot Copter is supported. PX4 and fixed-wing aircraft use different fl
 - **Real-world checks still needed:**
   - the field forms inside the ODK Collect, Kobo and QField apps on a phone;
   - pXRF parsers against real exports from your instruments (formats vary by firmware);
+  - Geosoft import against real Zambian survey deliveries. Grids are checked against files written by Oasis montaj, but XYZ line data only against files written to the format description (exports vary in their header lines);
   - zamex-gcs on a real aircraft after SITL.
 - **The QField project on a phone:** it is verified in desktop QGIS 3.44, offline basemap included, but not yet in the QField app. That includes the automatic GPS fields and the camera.

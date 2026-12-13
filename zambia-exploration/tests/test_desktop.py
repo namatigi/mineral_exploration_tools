@@ -272,3 +272,36 @@ def test_drone_data_page_imports_flights_and_grids_a_survey(tmp_path):
     assert page.grids.model().rowCount() == 1
     assert page.grids.model().frame()["name"].iloc[0] == "drone_mag_nT_T001_mag"
     assert page.map._pix is not None, "the quick-look map is shown"
+
+
+def test_add_data_dialog_grids_geosoft_line_data(tmp_path, monkeypatch):
+    """The Project page's 'Add data file…' with a Geosoft XYZ file: pick the channel, coordinates and
+    projection, then the gridding runs as a background job and the grid becomes a raster layer."""
+    from PySide6.QtWidgets import QApplication
+    from test_geosoft import survey_xyz
+
+    from zamex.app import pages
+    from zamex.app.window import MainWindow
+
+    app = QApplication.instance() or QApplication([])
+    app.setOrganizationName("zamex-test")
+    cfg = proj.create_project(tmp_path / "P", "Lines", (27.6, -12.7, 28.0, -12.3), resolution_m=500)
+    survey_xyz(tmp_path / "mag.xyz")
+    answers, asked = ["MAG", "X", "Y", "EPSG:32735"], []
+
+    class Dialogs:  # answers the questions in order, recording what was asked
+        @staticmethod
+        def getItem(_parent, title, _label, items, *_args):
+            asked.append(title)
+            want = answers.pop(0)
+            return next(i for i in items if i.split()[0] == want), True
+
+    monkeypatch.setattr(pages, "QInputDialog", Dialogs)
+    win = MainWindow(project=cfg)
+    win.pages["Project & data"]._add_line_data(tmp_path / "mag.xyz", "Magnetics grid (total magnetic intensity)")
+    win.wait()
+    assert asked == ["Channel", "Coordinates", "Coordinates", "Map projection"] and not answers
+    spec = next(r for r in proj.read_config(cfg)["layers"]["rasters"] if r["name"] == "mag_tmi")
+    assert spec["path"] == "data/raw/geophysics/mag_tmi.tif" and spec["derivatives"] == ["hgm", "tilt"]
+    assert "readings on 14 lines" in win.console.toPlainText()
+    win.close()
