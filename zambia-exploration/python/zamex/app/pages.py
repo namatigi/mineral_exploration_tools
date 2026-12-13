@@ -4,6 +4,7 @@ read back from the project's output files."""
 
 from __future__ import annotations
 
+import functools
 import json
 import subprocess
 from pathlib import Path
@@ -30,6 +31,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from zamex import geosoft
 from zamex.app import project as proj
 from zamex.app.resources import access_hint, default_projects_dir, gcs_binary
 from zamex.app.widgets import ImageView, open_path, run_cli, set_table, table
@@ -244,7 +246,7 @@ class ProjectPage(Page):
         kind, ok = QInputDialog.getItem(self, "Add data", "What kind of data is it?", kinds, 0, False)
         if not ok:
             return
-        filters = "Grids (*.tif *.tiff *.img *.asc *.ers *.grd);;All files (*)" \
+        filters = "Grids (*.tif *.tiff *.img *.asc *.ers *.grd *.gxf);;Geosoft line data (*.xyz);;All files (*)" \
             if proj.DATA_KINDS[kind][0] == "raster" else \
             "Vector data (*.gpkg *.shp *.geojson *.csv *.kml);;All files (*)"
         path, _ = QFileDialog.getOpenFileName(self, "Choose the file", str(Path.home()), filters)
@@ -274,17 +276,68 @@ class ProjectPage(Page):
                                                     guess({"lat", "latitude", "y"}), False)
                     if not (ok1 and ok2):
                         return
+            if kind_key == "raster" and path.suffix.lower() == ".xyz":
+                self._add_line_data(path, kind)
+                return
             if kind_key == "raster" and proj.DATA_KINDS[kind][2] is None:
                 name, ok = QInputDialog.getText(self, "Layer name", "Short name for this grid:", text=proj.slug(path.stem))
                 if not ok:
                     return
-            used = proj.add_data_file(self.win.cfg_path, path, kind, name=name, layer=layer, field=field,
-                                      lon_col=lon, lat_col=lat)
+            add = functools.partial(proj.add_data_file, self.win.cfg_path, path, kind, name=name, layer=layer,
+                                    field=field, lon_col=lon, lat_col=lat)
+            try:
+                used = add()
+            except geosoft.CRSNeeded as e:
+                crs = self._ask_crs(str(e))
+                if not crs:
+                    return
+                used = add(crs=crs)
         except Exception as e:  # noqa: BLE001
             QMessageBox.warning(self, "Could not add the file", str(e))
             return
         self.win.log(f"Added {path.name} as '{used}'. Run 'Load data' on the Prospectivity page to use it.\n")
         self.refresh()
+
+    def _ask_crs(self, message: str) -> str | None:
+        """Ask for a map projection; Zambia's usual ones first, or type any EPSG code."""
+        items = [f"{code}  {label}" for code, label in geosoft.ZAMBIA_CRS.items()]
+        text, ok = QInputDialog.getItem(self, "Map projection", f"{message}\n\nChoose one, or type an EPSG code:",
+                                        items, 0, True)
+        return text.split()[0] if ok and text.strip() else None
+
+    def _add_line_data(self, path: Path, kind: str):
+        """Geosoft XYZ line data: choose the channel and coordinates, then grid it in the background."""
+        sample = geosoft.read_xyz(path, max_rows=5000)
+        channels = [c for c in sample.columns if c != "line"]
+        gx, gy = geosoft.guess_xy(channels)
+        values = [c for c in channels if c not in (gx, gy)] or channels
+        channel, ok = QInputDialog.getItem(self, "Channel", f"{path.name}: which channel should be gridded?",
+                                           values, 0, False)
+        if not ok:
+            return
+        x, ok1 = QInputDialog.getItem(self, "Coordinates", "Easting (or longitude) channel:", channels,
+                                      channels.index(gx) if gx else 0, False)
+        y, ok2 = QInputDialog.getItem(self, "Coordinates", "Northing (or latitude) channel:", channels,
+                                      channels.index(gy) if gy else min(1, len(channels) - 1), False)
+        if not (ok1 and ok2):
+            return
+        crs = None
+        if not geosoft.looks_geographic(pd.to_numeric(sample[x], errors="coerce").to_numpy(float),
+                                        pd.to_numeric(sample[y], errors="coerce").to_numpy(float)):
+            crs = self._ask_crs(f"{path.name}: which map projection are {x} and {y} in?")
+            if not crs:
+                return
+        name = None
+        if proj.DATA_KINDS[kind][2] is None:
+            name, ok = QInputDialog.getText(self, "Layer name", "Short name for this grid:",
+                                            text=proj.slug(f"{channel}_{path.stem}"))
+            if not ok:
+                return
+        job = functools.partial(proj.add_data_file, self.win.cfg_path, path, kind, name=name, field=channel,
+                                crs=crs, x_col=x, y_col=y)
+        self.win.run(f"Grid {channel} from {path.name}", job,
+                     after=lambda used: self.win.log(f"Added the {channel} grid as '{used}'. Run 'Load data' on the "
+                                                     "Prospectivity page to use it.\n"))
 
     def edit_config(self):
         from zamex.app.window import ConfigEditor

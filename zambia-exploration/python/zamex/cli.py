@@ -100,6 +100,35 @@ def _demo_field(cfg: Config) -> None:
           f"of {after['hidden_deposits']}; in top 5% of area: {before['in_top_5pct_of_area']:.0%} → {after['in_top_5pct_of_area']:.0%}")
 
 
+def _import_geosoft(cfg: Config, args) -> None:
+    from zamex import geosoft
+
+    if args.info:
+        print(geosoft.describe(args.input))
+        return
+    try:
+        r = geosoft.import_geosoft(cfg, args.input, args.crs, args.channel, args.x_col, args.y_col,
+                                   args.cell, args.radius, args.name)
+    except geosoft.CRSNeeded as e:
+        raise SystemExit(f"{e}\nRun again with --crs.")
+    except ValueError as e:
+        raise SystemExit(str(e))
+    print(f"{args.input} → '{r['name']}': {r['summary']}")
+    print(f"  range {r['min']:.6g} to {r['max']:.6g}, projection {r['crs']}")
+    print(f"  raster {r['raster']}\n  map    {r['map']}")
+    print(f"  to model with it, add to layers.rasters in {args.config}:\n"
+          f"    - {{name: {r['name']}, path: {cfg_relative(cfg, r['raster'])}}}")
+
+
+def cfg_relative(cfg: Config, path) -> str:
+    from pathlib import Path
+
+    try:
+        return Path(path).resolve().relative_to(cfg.root).as_posix()
+    except ValueError:
+        return str(path)
+
+
 def _parse_home(text: str | None):
     if not text:
         return None
@@ -140,6 +169,16 @@ def main(argv: list[str] | None = None) -> int:
     sg.add_argument("--cell", type=float, default=5.0, help="cell size in metres (default 5)")
     sg.add_argument("--radius", type=float, help="search radius in metres (default 0.75 x line spacing)")
     sg.add_argument("--name", help="layer name (default drone_<value>_<file>)")
+    sx = add("import-geosoft", "convert a Geosoft grid (.grd/.gxf), or grid XYZ line data, to GeoTIFF")
+    sx.add_argument("--input", required=True, help="Geosoft .grd, .gxf or .xyz file")
+    sx.add_argument("--info", action="store_true", help="only describe the file (projection, size, channels)")
+    sx.add_argument("--crs", help="map projection if the file has none, e.g. EPSG:20935 (Arc 1950 / UTM zone 35S)")
+    sx.add_argument("--channel", help="XYZ: channel to grid, e.g. MAG")
+    sx.add_argument("--x-col", help="XYZ: easting/longitude channel (default: guessed, e.g. X)")
+    sx.add_argument("--y-col", help="XYZ: northing/latitude channel (default: guessed, e.g. Y)")
+    sx.add_argument("--cell", type=float, help="XYZ: cell size in metres (default: a quarter of the line spacing)")
+    sx.add_argument("--radius", type=float, help="XYZ: search radius in metres (default: 0.75 x line spacing)")
+    sx.add_argument("--name", help="layer name (default: from the file)")
 
     # ---- stage 2: field and soil ------------------------------------------
     sp = add("field-plan", "plan soil sampling over targets; write forms, QField/GPX files and QC schedule")
@@ -250,6 +289,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{r['readings']} readings → {r['rows']} x {r['cols']} cells at {r['cell_m']:g} m "
               f"(radius {r['radius_m']:g} m, {r['coverage']:.0%} filled), range {r['min']:.2f} to {r['max']:.2f}")
         print(f"  raster {r['raster']}\n  map    {r['map']}")
+    elif args.cmd == "import-geosoft":
+        _import_geosoft(cfg, args)
 
     elif args.cmd == "field-plan":
         from zamex.field.design import plan_soil_sampling
