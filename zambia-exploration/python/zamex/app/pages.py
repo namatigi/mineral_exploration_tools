@@ -46,7 +46,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from zamex import geosoft
+from zamex import geosoft, progress
 from zamex.app import project as proj
 from zamex.app import status, theme
 from zamex.app.resources import access_hint, default_projects_dir, gcs_binary
@@ -1269,6 +1269,7 @@ class DronePage(Page):
                                     "--max-flight", str(cfg.survey.max_sortie_m)], capture_output=True, text=True)
                 print(r.stdout.strip())
                 bad += r.returncode != 0
+                progress.advance(plans.index(p) + 1, len(plans), "flight plans checked")
             print(f"\n{len(plans) - bad} of {len(plans)} flight plans passed.")
             return bad
 

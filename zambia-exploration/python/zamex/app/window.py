@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import time
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import QSettings, Qt, Signal
+from PySide6.QtCore import QSettings, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QFontDatabase, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
@@ -194,6 +195,15 @@ class MainWindow(QMainWindow):
         self.busy.setMaximumWidth(150)
         self.busy.setTextVisible(False)
         self.busy.hide()
+        self.cancel_button = QPushButton("Cancel")  # not tracked: it is the one thing to press while a task runs
+        self.cancel_button.setToolTip("Stop the running task at its next step")
+        self.cancel_button.setStyleSheet("padding: 1px 10px;")
+        self.cancel_button.clicked.connect(self.cancel_job)
+        self.cancel_button.hide()
+        self._ticker = QTimer(self)
+        self._ticker.setInterval(1000)
+        self._ticker.timeout.connect(self._show_running)
+        self._running: tuple[str, str, float] | None = None  # label, where it is, started (monotonic)
         self.status = QLabel("Ready")
         self.last_run = QLabel()
         self.last_run.setObjectName("muted")
@@ -201,6 +211,7 @@ class MainWindow(QMainWindow):
         self.statusBar().addWidget(self.status, 1)
         self.statusBar().addPermanentWidget(self.last_run)
         self.statusBar().addPermanentWidget(self.busy)
+        self.statusBar().addPermanentWidget(self.cancel_button)
 
         start = Path(project) if project else self._last_project()
         if start and can_see(start):
@@ -405,17 +416,32 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, APP_NAME, "Please wait: another task is still running.")
             return
         self.log(f"\n▶ {label}\n")
-        self.status.setText(f"{label} …")
+        self.busy.setRange(0, 0)  # moving until the step reports how far it is
         self.busy.show()
+        self.cancel_button.setText("Cancel")
+        self.cancel_button.setEnabled(True)
+        self.cancel_button.show()
+        self._running = (label, "", time.monotonic())
+        self._show_running()
+        self._ticker.start()
         job = Job(fn, *args)
         job.output.connect(self.log)
+        job.progressed.connect(self._progressed)
 
         def done(result, error):
             self._job = None
+            self._ticker.stop()
+            self._running = None
             self.busy.hide()
+            self.cancel_button.hide()
             self._set_enabled()
-            self.last_run.setText(f"Last run: {label} {'✖' if error else '✓'} {datetime.now():%H:%M}")
-            if error:
+            cancelled = error == Job.CANCELLED
+            mark = "■" if cancelled else "✖" if error else "✓"
+            self.last_run.setText(f"Last run: {label} {mark} {datetime.now():%H:%M}")
+            if cancelled:
+                self.status.setText(f"{label}: cancelled")
+                self.log(f"■ {label}: cancelled\n")
+            elif error:
                 self.status.setText(f"{label}: failed")
                 self.log(f"✖ {label} failed: {error.strip().splitlines()[0] if error.strip() else error}\n")
                 if not QApplication.platformName() == "offscreen":
@@ -425,13 +451,40 @@ class MainWindow(QMainWindow):
                 self.log(f"✔ {label}: done\n")
             self._update_project_label()
             self.refresh_all()
-            if after and not error:
+            if after and not error:  # not after a failure or a cancel
                 after(result)
 
         job.finished_with.connect(done)
         self._job = job
         self._set_enabled()
         job.start()
+
+    def _progressed(self, fraction: float, where: str) -> None:
+        if self._running is None:
+            return
+        self.busy.setRange(0, 1000)
+        self.busy.setValue(int(fraction * 1000))
+        self._running = (self._running[0], where, self._running[2])
+        self._show_running()
+
+    def _show_running(self) -> None:
+        if self._running is None:
+            return
+        label, where, started = self._running
+        s = int(time.monotonic() - started)
+        stopping = self._job is not None and self._job.progress.cancelled.is_set()
+        self.status.setText(f"{label}" + (f" · {where}" if where else "") + f" · {s // 60}:{s % 60:02d}"
+                            + (" · stopping at the next step…" if stopping else ""))
+
+    def cancel_job(self) -> None:
+        """Ask the running task to stop at its next step (a step that reports no progress runs to its end)."""
+        if self._job is None or self._job.progress.cancelled.is_set():
+            return
+        self._job.cancel()
+        self.cancel_button.setText("Stopping…")
+        self.cancel_button.setEnabled(False)
+        self.log("■ Cancel: stopping at the next step…\n")
+        self._show_running()
 
     def wait(self) -> None:
         """Block until the running job finishes (for scripted use)."""

@@ -7,6 +7,7 @@ import json
 import sys
 import time
 
+from zamex import progress
 from zamex.config import Config
 
 DEFAULT_CONFIG = "config/pilot_area.yaml"
@@ -78,16 +79,24 @@ def _demo_field(cfg: Config) -> None:
     if not (cfg.path("outputs") / "targets.gpkg").exists():
         raise SystemExit("run `zamex demo` first: the field season needs its targets")
     before = evaluate_hidden(cfg)
+    progress.advance(0, 8, "field-season steps")
     print("1. Sampling plan"); _print_field_plan(plan_soil_sampling(cfg))
+    progress.advance(1, 8, "field-season steps")
     print("2. SYNTHETIC field season (not real data)")
     c = simulate_campaign(cfg, cfg.path("field") / "incoming")
     print(f"   {c['samples']} samples, {c['pxrf_readings']} pXRF readings, {c['lab_samples']} lab results; "
           f"mistakes planted: {c['injected']}")
+    progress.advance(2, 8, "field-season steps")
     print("3. Field records"); _print_field_ingest(c["field_records"], ingest_field_records(cfg, c["field_records"]))
+    progress.advance(3, 8, "field-season steps")
     print("4. pXRF and lab"); print("  ", ingest_pxrf(cfg, [c["pxrf"]])); print("  ", ingest_lab(cfg, [c["lab"]]))
+    progress.advance(4, 8, "field-season steps")
     print("5. Calibration"); _print_calibration(calibrate_pxrf(cfg))
+    progress.advance(5, 8, "field-season steps")
     print("6. QA/QC"); _print_qaqc(run_qaqc(cfg, c["crm_values"]))
+    progress.advance(6, 8, "field-season steps")
     print("7. Anomalies"); _print_anomalies(soil_anomalies(cfg))
+    progress.advance(7, 8, "field-season steps")
     print("8. Retrain with soil anomalies as extra positives")
     cfg.model.extra_positive_layers = ["soil_anomalies"]
     report = run_model(cfg)
@@ -215,8 +224,10 @@ def main(argv: list[str] | None = None) -> int:
         from zamex.pipeline import evaluate_hidden, run_all
 
         print("Generating SYNTHETIC Copperbelt-style data (not real geology)...")
-        print(" ", generate(cfg, seed=args.seed))
-        result = run_all(cfg)
+        with progress.stage("Generate synthetic data", share=(0.0, 0.2)):
+            print(" ", generate(cfg, seed=args.seed))
+        with progress.stage("Run the pipeline", share=(0.2, 1.0)):
+            result = run_all(cfg)
         print(f"Ingested: {result['ingest']}")
         print(f"Features ({len(result['features'])}): {', '.join(result['features'])}")
         print("Model:")

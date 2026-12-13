@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from zamex import progress
 from zamex.app import theme
 
 
@@ -41,24 +42,34 @@ class _Stream(io.TextIOBase):
 
 
 class Job(QThread):
-    """Run a Python callable in the background; stream its printed output."""
+    """Run a Python callable in the background; stream its printed output and its progress (zamex.progress).
+    ``cancel()`` asks it to stop at its next checkpoint; it then finishes with the error ``Job.CANCELLED``."""
 
+    CANCELLED = "cancelled"
     output = Signal(str)
+    progressed = Signal(float, str)  # share done (0–1), and where it is
     finished_with = Signal(object, object)  # result, error text (None if ok)
 
     def __init__(self, fn, *args, **kwargs):
         super().__init__()
         self.fn, self.args, self.kwargs = fn, args, kwargs
+        self.progress = progress.Progress(self.progressed.emit)
+
+    def cancel(self) -> None:
+        self.progress.cancel()
 
     def run(self):
         stream = _Stream(self.output.emit)
         result, error = None, None
-        with contextlib.redirect_stdout(stream), contextlib.redirect_stderr(stream), warnings.catch_warnings():
+        with contextlib.redirect_stdout(stream), contextlib.redirect_stderr(stream), warnings.catch_warnings(), \
+                progress.running(self.progress):
             warnings.simplefilter("ignore")
             try:
                 result = self.fn(*self.args, **self.kwargs)
                 if isinstance(result, int) and result != 0:
                     error = f"finished with exit code {result}"
+            except progress.Cancelled:
+                error = Job.CANCELLED
             except SystemExit as e:
                 if e.code not in (0, None):
                     error = str(e.code)

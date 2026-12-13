@@ -40,6 +40,8 @@ from rasterio.transform import from_origin
 from rasterio.vrt import WarpedVRT
 from shapely.geometry import LineString, Point, box
 
+from zamex import progress
+
 STAC_SEARCH = "https://earth-search.aws.element84.com/v1/search"
 S2_COLLECTION = "sentinel-2-c1-l2a"
 #: Public Overpass endpoint; set ZAMEX_OVERPASS_URL to use another instance.
@@ -240,9 +242,11 @@ def build_basemap(cfg, imagery: bool = True, osm: bool = True, start: str = "202
     folder = cfg.path("field") / "plan" / "qfield" / BASEMAP_DIR
     out: dict = {}
     if imagery:
-        out["satellite"] = fetch_sentinel2(planned, folder / SATELLITE, start, end, max_cloud, resolution_m)
+        with progress.stage("Sentinel-2 image", 1, 2 if osm else 1):
+            out["satellite"] = fetch_sentinel2(planned, folder / SATELLITE, start, end, max_cloud, resolution_m)
     if osm:
-        out["osm"] = fetch_osm(planned, folder / OSM_GPKG)
+        with progress.stage("OpenStreetMap roads, rivers and places", 2 if imagery else 1, 2 if imagery else 1):
+            out["osm"] = fetch_osm(planned, folder / OSM_GPKG)
     lines = ["Offline basemap for the zamex QField project", ""]
     if "satellite" in out:
         sat = out["satellite"]

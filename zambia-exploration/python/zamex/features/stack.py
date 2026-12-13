@@ -18,6 +18,7 @@ import numpy as np
 from rasterio.features import rasterize
 
 from zamex import kernels
+from zamex import progress
 from zamex.config import Config
 from zamex.features.derivatives import tilt_derivative, vertical_derivative
 from zamex.grid import Grid
@@ -79,6 +80,7 @@ def build_feature_stack(cfg: Config, hub: Hub | None = None) -> FeatureStack:
             if d not in derivative_fns:
                 raise ValueError(f"{spec.name}: unknown derivative '{d}' (use {sorted(derivative_fns)})")
             add(f"{spec.name}_{d}", derivative_fns[d](arr))
+        progress.advance(cfg.rasters.index(spec) + 1, len(cfg.rasters), "grids")
 
     # Vectors are rasterised on a padded grid so features near the edges
     # still see faults and contacts just outside the area.

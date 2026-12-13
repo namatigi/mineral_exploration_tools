@@ -657,3 +657,38 @@ def test_project_switcher(tmp_path):
     win.cfg_path = None
     win._update_project_label()
     assert win.switcher.text().startswith("No project open")
+
+
+def test_progress_and_cancel_in_the_status_bar(tmp_path):
+    """A running task shows how far it is and can be cancelled; a cancelled task skips its follow-up."""
+    from zamex import progress
+
+    cfg = proj.create_project(tmp_path / "Pilot", "Pilot", (27.6, -12.7, 28.0, -12.3), resolution_m=500)
+    win = _window(cfg)
+
+    def slow():
+        for i in range(300):
+            time.sleep(0.01)
+            progress.advance(i + 1, 300, "steps")
+
+    after, seen = [], []
+
+    def on_progress(fraction, _where):
+        seen.append(fraction)
+        if fraction >= 0.1:
+            win.cancel_job()
+
+    win.run("Slow task", slow, after=lambda _: after.append("slow"))
+    win._job.progressed.connect(on_progress)
+    assert not win.cancel_button.isHidden() and win.cancel_button.isEnabled() and not win.busy.isHidden()
+    assert win.status.text().startswith("Slow task")
+    win.wait()
+    log = win.console.toPlainText()
+    assert "■ Slow task: cancelled" in log and log.count("■ Cancel: stopping") == 1 and not after
+    assert 0.1 <= max(seen) < 1.0 and win.busy.maximum() == 1000, "the bar filled while it ran"
+    assert win.busy.isHidden() and win.cancel_button.isHidden()
+    assert win.status.text() == "Slow task: cancelled" and "■" in win.last_run.text()
+
+    win.run("Quick task", lambda: progress.advance(1, 1), after=lambda _: after.append("quick"))
+    win.wait()
+    assert after == ["quick"] and win.status.text() == "Quick task: done" and win.cancel_button.isHidden()

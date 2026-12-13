@@ -1,9 +1,13 @@
 """End to end on a small synthetic area: data → hub → features → model → plans."""
 
 import geopandas as gpd
+import pytest
 
+from zamex import progress
 from zamex.demo.synthetic import generate
 from zamex.hub import Hub
+from zamex.model.history import read_runs
+from zamex.model.prospectivity import run_model
 from zamex.pipeline import evaluate_hidden, run_all
 
 
@@ -12,7 +16,13 @@ def test_end_to_end(small_demo_cfg):
     summary = generate(cfg, seed=3)
     assert summary["revealed"] > 5
 
-    result = run_all(cfg)
+    seen = []  # what zamex Desktop's progress bar would show
+    with progress.running(progress.Progress(lambda fraction, where: seen.append((fraction, where)))):
+        result = run_all(cfg)
+    fractions = [f for f, _ in seen]
+    assert fractions == sorted(fractions) and fractions[-1] == 1.0
+    assert any(w.startswith("Train the model · cross-validation fold 1 of 4") for _, w in seen)
+    assert any(w.endswith("bagging rounds") for _, w in seen) and any("grids loaded" in w for _, w in seen)
 
     # Hub: every layer ingested with provenance; distractor commodities dropped.
     cat = Hub(cfg).catalog()
@@ -42,3 +52,11 @@ def test_end_to_end(small_demo_cfg):
 
     hidden = evaluate_hidden(cfg)
     assert hidden["hidden_deposits"] > 0
+
+    # Cancel during training: it stops at the next bagging round, and the last model is left as it was.
+    report = cfg.path("outputs") / "model_report.json"
+    before, runs = report.read_text(), len(read_runs(cfg.path("outputs")))
+    p = progress.Progress(lambda fraction, where: p.cancel() if "final model" in where else None)
+    with progress.running(p), pytest.raises(progress.Cancelled):
+        run_model(cfg)
+    assert report.read_text() == before and len(read_runs(cfg.path("outputs"))) == runs
