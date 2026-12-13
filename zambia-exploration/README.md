@@ -61,7 +61,7 @@ zamex Desktop is a window over everything below, for geologists and field teams 
 | Prospectivity | Load data → build features → train. **Model options:** random forest or XGBoost (offered only when installed with `pip install '.[xgboost]'`; the installers leave it out), the number of bagging rounds, and **Learn from soil anomalies**. Model quality, what the model was trained with (and a note when the options have changed since), and the ranked targets. **Interactive map:** drag to pan, scroll to zoom; switch between score, uncertainty and percentile; show or hide targets, known occurrences, faults and soil anomalies. Click a target (or its row) for its area, score and uncertainty, and to plan a drone survey or soil sampling over it. Earlier plans are kept, but a soil plan is only redone after asking, because its sample IDs would be numbered again. Plans made before the last training are marked as out of date |
 | Drone survey | Flight plans per target, **Check flight plans** (the same safety checks as `zamex-gcs`), and a ready-to-copy `zamex-gcs fly` command |
 | Drone data | **Import flight logs…** (`ingest-flight`) and **Grid a sensor survey…** (`grid-drone`, asking which column to grid); the flights, flights logged per target against the plans, and each gridded survey's map |
-| Field sampling | Soil-sampling plan, offline basemap download, QField folder, phone form; **Import field records…** lists every problem found |
+| Field sampling | Soil-sampling plan, offline basemap download, QField folder, phone form; **Import field records…** lists every problem found. **Site map:** every sample site of a target, grey when planned, green when collected, red when skipped, with an amber or red ring where the latest import flagged or rejected its record; click a problem to find its site, or a site for its details |
 | Geochemistry | Import pXRF and lab files, calibrate, QA/QC report, soil anomaly maps (one panel per target) |
 
 The installers leave out the Earth Engine library, so there the export button explains how to export from the command line or the Earth Engine Code Editor instead; computing the indices from the downloaded GeoTIFF works everywhere. A gridded drone survey is not added to the model automatically: it covers only the surveyed targets, so the model could learn where the drone flew rather than the geology. Add one by hand with **Add data file…** if you want it.
@@ -261,7 +261,7 @@ The check writes three things:
 The environment path must contain no spaces, which is why it lives in `~/.zamex`.
 
 
-**Field-record validation** (`field-ingest`) writes `data/field/qa/<file>_issues.csv`.
+**Field-record validation** (`field-ingest`) writes `data/field/qa/<file>_issues.csv`. Sites a crew marks *Skipped* in QField are kept in the hub table `skipped_sites` until a later import collects them.
 - **Rejected:**
   - a bad or mistyped sample ID;
   - the same ID submitted twice;

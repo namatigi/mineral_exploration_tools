@@ -513,3 +513,62 @@ def test_coverage_preview(tmp_path):
     page.coverage_table.selectRow(1)
     assert page.coverage_legend.text().startswith("Teal: where mag_tmi has data") and "▲ 2 known" in \
         page.coverage_legend.text()
+
+
+def test_site_map(tmp_path):
+    """Field sampling's site map: each routine site's status (collected, skipped, planned), a ring where the
+    latest import found a problem, one outline per target, and the page's target picker and problem rows."""
+    from PySide6.QtCore import QPointF
+    from shapely.geometry import Point
+
+    from zamex.app.sitemap import site_data
+    from zamex.hub import Hub
+
+    cfg = proj.create_project(tmp_path / "Pilot", "Pilot", (27.6, -12.7, 28.0, -12.3), resolution_m=500)
+    c = Config.load(cfg)
+    xmin, ymin, xmax, ymax = c.grid().bounds
+    x0, y0 = (xmin + xmax) / 2, (ymin + ymax) / 2
+    rows, n = [], 0
+    for tid, dx in (("T001", 0), ("T002", 5000)):
+        for i in range(4):
+            n += 1
+            rows.append({"target_id": tid, "x": x0 + dx + i * 100, "y": y0, "sample_id": f"ZS{n:07d}",
+                         "qc_type": "routine"})
+    rows.append({"target_id": "T001", "x": x0, "y": y0, "sample_id": "ZS0000099", "qc_type": "field_duplicate"})
+    (c.path("field") / "plan").mkdir(parents=True)
+    pd.DataFrame(rows).to_csv(c.path("field") / "plan" / "planned_samples.csv", index=False)
+    hub = Hub(c)
+    hub.write_vector(gpd.GeoDataFrame({"sample_id": ["ZS0000001", "ZS0000002"],
+                                       "collected_at": ["2026-12-06 09:10", "2026-12-06 09:40"],
+                                       "distance_from_plan_m": [4.0, 42.0]},
+                                      geometry=[Point(x0, y0 + 4), Point(x0 + 100, y0 + 42)], crs=c.crs),
+                     "soil_samples")
+    hub.write_table(pd.DataFrame({"sample_id": ["ZS0000003"], "source_file": ["day1.gpkg"]}), "skipped_sites")
+    (c.path("field") / "qa").mkdir(parents=True)
+    pd.DataFrame({"sample_id": ["ZS0000002", "ZS0000006"], "row": [3, 4], "severity": ["warning", "error"],
+                  "check": ["location", "sample_id"],
+                  "detail": ["42 m from the planned site (tolerance 30 m)", "fails the check digit"]}) \
+        .to_csv(c.path("field") / "qa" / "day1_issues.csv", index=False)
+
+    d = site_data(c)
+    st = d["sites"].set_index("sample_id")
+    assert len(st) == 8, "a field duplicate is not a separate site"
+    assert [st.loc[s, "status"] for s in ("ZS0000001", "ZS0000003", "ZS0000004")] == ["collected", "skipped", "planned"]
+    assert st.loc["ZS0000002", "problem"] == "flagged" and st.loc["ZS0000006", "problem"] == "rejected"
+    assert set(d["areas"]) == {"T001", "T002"} and d["image"] is None
+
+    win = _window(cfg)
+    page = win.pages["Field sampling"]
+    m = page.sitemap
+    assert len(m.items) == 8 and page.site_target.currentData() == "T001", "opens on the first target"
+    assert page.sites_card.note.text() == "2 of 4 sites collected · 1 skipped"
+    page.site_target.setCurrentIndex(0)
+    assert page.site_target.currentData() is None
+    assert page.sites_card.note.text() == "2 of 8 sites collected · 1 skipped"
+    page.site_target.setCurrentIndex(page.site_target.findData("T002"))
+    assert page.sites_card.note.text() == "0 of 4 sites collected"
+    page.issues.selectRow(0)  # the flagged record: its site is selected, with what was wrong
+    assert m.selected == "ZS0000002" and "42 m from the planned site" in page.site_info.text()
+    assert m.site_at(QPointF(x0 + 300, -y0)) == "ZS0000004"
+    m.on_click(QPointF(x0 + 200, -y0))
+    assert m.selected == "ZS0000003" and "skipped" in page.site_info.text()

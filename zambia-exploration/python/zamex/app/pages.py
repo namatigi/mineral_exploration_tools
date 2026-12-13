@@ -52,6 +52,7 @@ from zamex.app import status, theme
 from zamex.app.resources import access_hint, default_projects_dir, gcs_binary
 from zamex.app.coverage import coverage
 from zamex.app.mapview import MapView, map_data
+from zamex.app.sitemap import PROBLEM_COLOURS, STATUS_COLOURS, SiteMap, site_data
 from zamex.app.status import S2_INDICES
 from zamex.model.history import describe_changes, read_runs
 from zamex.app.widgets import Card, CaptureBars, ImageView, open_path, run_cli, set_table, table
@@ -1494,13 +1495,117 @@ class FieldPage(Page):
             "Field-season demo (synthetic)", run_cli, ["demo-field", "-c", str(self.win.cfg_path)]),
             tip="Synthetic: plan, simulated crews, pXRF and lab, QA/QC, anomalies, retraining")
         self.finish_actions()
+        outer = QSplitter(Qt.Orientation.Horizontal)
+        outer.setChildrenCollapsible(False)
         split = QSplitter(Qt.Orientation.Vertical)
         split.setChildrenCollapsible(False)
         self.plan, self.issues = table(), table()
+        self.plan.setToolTip("Click a target to show it on the site map")
+        self.issues.setToolTip("Click a problem to find its site on the map")
         split.addWidget(Card("Sampling plan", "sample sites per target, with QC inserts", self.plan))
         self.issues_card = Card("Field-record problems", "latest import", self.issues)
         split.addWidget(self.issues_card)
-        self.layout_.addWidget(split, 1)
+        outer.addWidget(split)
+        outer.addWidget(self._site_card())
+        outer.setSizes([620, 500])
+        self.layout_.addWidget(outer, 1)
+        self.plan.selectionModel().selectionChanged.connect(lambda *_: self._plan_selected())
+        self.issues.selectionModel().selectionChanged.connect(lambda *_: self._issue_selected())
+        self._sites_key = None
+
+    # ---- the site map -------------------------------------------------------------------------
+    def _site_card(self) -> Card:
+        card = Card("Sample sites")
+        self.site_target = QComboBox()
+        self.site_target.setToolTip("Zoom to one target's sites")
+        self.site_target.currentIndexChanged.connect(lambda *_: self._target_chosen())
+        card.head.insertWidget(1, self.site_target)
+        self.sitemap = SiteMap()
+        self.sitemap.site_clicked.connect(self._site_clicked)
+        card.body.addWidget(self.sitemap, 1)
+        foot = QVBoxLayout()
+        foot.setContentsMargins(12, 6, 12, 9)
+        foot.setSpacing(3)
+        dots = "".join(f"<span style='color:{c}'>●</span> {n}&nbsp;&nbsp; " for n, c in STATUS_COLOURS.items())
+        rings = "".join(f"<span style='color:{c}'>◯</span> {n}&nbsp;&nbsp; " for n, c in PROBLEM_COLOURS.items())
+        legend = QLabel(dots + rings + f"<span style='color:{theme.MUTED}'>(rings: the latest import)</span>")
+        legend.setObjectName("cardNote")
+        self.site_info = QLabel("Click a site for its details.")
+        self.site_info.setObjectName("muted")
+        self.site_info.setWordWrap(True)
+        self.site_info.setTextFormat(Qt.TextFormat.RichText)
+        foot.addWidget(legend)
+        foot.addWidget(self.site_info)
+        card.body.addLayout(foot)
+        self.sites_card = card
+        return card
+
+    def _refresh_sites(self, cfg) -> None:
+        field = cfg.path("field")
+        files = [field / "plan" / "planned_samples.csv", cfg.path("hub"),
+                 cfg.path("hub").parent / "tables" / "skipped_sites.csv", *sorted((field / "qa").glob("*_issues.csv"))]
+        key = tuple((str(f), f.stat().st_mtime_ns) for f in files if f.exists())
+        if key == self._sites_key:
+            return
+        self._sites_key = key
+        data = site_data(cfg)
+        chosen = self.site_target.currentData()
+        self.sitemap.set_data(data)
+        self.site_target.blockSignals(True)
+        self.site_target.clear()
+        self.site_target.addItem("All targets", None)
+        for tid in (data["areas"] if data else {}):
+            self.site_target.addItem(tid, tid)
+        i = self.site_target.findData(chosen) if chosen is not None else -1
+        # the previous choice, else the first target: with every target at once the sites merge into blobs
+        self.site_target.setCurrentIndex(i if i >= 0 else min(1, self.site_target.count() - 1))
+        self.site_target.blockSignals(False)
+        self._target_chosen()
+
+    def _target_chosen(self) -> None:
+        tid = self.site_target.currentData()
+        self.sitemap.zoom_to_target(tid)
+        data = self.sitemap.data
+        if data is None:
+            self.sites_card.note.setText("")
+            return
+        s = data["sites"] if tid is None else data["sites"][data["sites"]["target_id"] == tid]
+        done, skipped = int((s["status"] == "collected").sum()), int((s["status"] == "skipped").sum())
+        self.sites_card.note.setText(f"{done} of {len(s)} sites collected"
+                                     + (f" · {skipped} skipped" if skipped else ""))
+
+    def _plan_selected(self) -> None:
+        rows = self.plan.selectionModel().selectedRows()
+        df = self.plan.model().frame()
+        if rows and len(df) and "target_id" in df:
+            i = self.site_target.findData(str(df.iloc[rows[0].row()]["target_id"]))
+            self.site_target.setCurrentIndex(max(i, 0))
+
+    def _issue_selected(self) -> None:
+        rows = self.issues.selectionModel().selectedRows()
+        df = self.issues.model().frame()
+        if rows and len(df) and "sample_id" in df:
+            sid = str(df.iloc[rows[0].row()]["sample_id"])
+            if sid in self.sitemap.items:
+                self.sitemap.select_site(sid)
+                self.sitemap.zoom_to_site(sid)
+                self._site_clicked(sid)
+
+    def _site_clicked(self, sid: str) -> None:
+        r = self.sitemap.site(sid) if sid else None
+        if r is None:
+            self.site_info.setText("Click a site for its details.")
+            return
+        colour = STATUS_COLOURS[r["status"]]
+        text = f"<b>{sid}</b> · {r['target_id']} · <span style='color:{colour}'>{r['status']}</span>"
+        if r["status"] == "collected":
+            when = str(r.get("collected_at") or "")[:16]
+            dist = r.get("distance_from_plan_m")
+            text += (f" {when}" if when and when != "nan" else "") + \
+                (f" · {dist:.0f} m from the planned site" if dist == dist and dist is not None else "")
+        if r["problem"] in PROBLEM_COLOURS:
+            text += f"<br><span style='color:{PROBLEM_COLOURS[r['problem']]}'>{r['problem']}: {r['detail']}</span>"
+        self.site_info.setText(text)
 
     def basemap(self):
         if QMessageBox.question(self, "Offline basemap",
@@ -1528,6 +1633,7 @@ class FieldPage(Page):
         issues = sorted((cfg.path("field") / "qa").glob("*_issues.csv"), key=lambda p: p.stat().st_mtime)
         set_table(self.issues, _read_csv(issues[-1]) if issues else None)
         self.issues_card.note.setText(issues[-1].name.replace("_issues.csv", "") if issues else "no import yet")
+        self._refresh_sites(cfg)
 
 
 # ---------------------------------------------------------------------------------------------

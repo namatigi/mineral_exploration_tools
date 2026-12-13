@@ -114,18 +114,43 @@ def _path(geom) -> QPainterPath:
     return path
 
 
+def line_path(geom) -> QPainterPath:
+    """A line or multi-line as a path in scene coordinates."""
+    path = QPainterPath()
+    for line in getattr(geom, "geoms", [geom]):
+        pts = list(line.coords)
+        path.moveTo(pts[0][0], -pts[0][1])
+        for x, y in pts[1:]:
+            path.lineTo(x, -y)
+    return path
+
+
+def map_label(text: str, x: float, y: float, colour: str) -> QGraphicsSimpleTextItem:
+    """A bold label at map coordinates (x, y) that keeps its size at any zoom."""
+    label = QGraphicsSimpleTextItem(text)
+    label.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIgnoresTransformations)
+    label.setBrush(QColor(colour))
+    font = label.font()
+    font.setBold(True)
+    font.setPixelSize(11)
+    label.setFont(font)
+    label.setPos(x, -y)
+    return label
+
+
 def _cosmetic(colour: str, width: float, style=Qt.PenStyle.SolidLine) -> QPen:
     pen = QPen(QColor(colour), width, style)
     pen.setCosmetic(True)  # width in screen pixels at any zoom
     return pen
 
 
-# ---- the view --------------------------------------------------------------------------------
-class MapView(QGraphicsView):
-    target_clicked = Signal(str)  # a target's id, or "" for a click on the map outside every target
-    hovered = Signal(str)  # "26.412 E, 12.318 S · score 0.84"
+# ---- the shared map behaviour -----------------------------------------------------------------
+class BaseMap(QGraphicsView):
+    """Drag to pan, scroll or +/− to zoom, a whole-view button, a scale bar, widgets kept in the top corners,
+    and layer groups that can be shown or hidden. A subclass says what the whole view is (``extent``) and what
+    clicks and hovering do (``on_click``, ``on_hover``); ``draw_extra`` adds to the foreground."""
 
-    def __init__(self, placeholder: str = "The prospectivity map appears here after training."):
+    def __init__(self, placeholder: str, background: str, ink: str):
         super().__init__()
         self.setScene(QGraphicsScene(self))
         self.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -134,23 +159,157 @@ class MapView(QGraphicsView):
         self.setResizeAnchor(QGraphicsView.ViewportAnchor.AnchorViewCenter)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.setBackgroundBrush(QColor("#1b1330"))
+        self.setBackgroundBrush(QColor(background))
         self.setFrameShape(QGraphicsView.Shape.NoFrame)
         self.setMouseTracking(True)
-        self.placeholder = placeholder
+        self.placeholder, self.ink = placeholder, QColor(ink)
+        self.groups: dict[str, QGraphicsItemGroup] = {}
+        self._press = None
+        self._overlays: list[tuple[QWidget, str]] = []
+        self._zoom_buttons()
+
+    # -- what a subclass provides
+    def extent(self) -> QRectF | None:
+        return None
+
+    def on_click(self, p: QPointF) -> None:
+        pass
+
+    def on_hover(self, p: QPointF, dragging: bool) -> None:
+        pass
+
+    def draw_extra(self, painter: QPainter, vw: int, vh: int, x: float, y: float) -> None:
+        """Called after the scale bar, which ends at (x, y)."""
+
+    # -- layers and the view
+    def _group(self, name: str, z: float) -> QGraphicsItemGroup:
+        g = QGraphicsItemGroup()
+        g.setZValue(z)
+        self.scene().addItem(g)
+        self.groups[name] = g
+        return g
+
+    def set_layer_visible(self, name: str, on: bool) -> None:
+        if name in self.groups:
+            self.groups[name].setVisible(on)
+
+    def fit(self) -> None:
+        if (r := self.extent()) is not None:
+            self.fitInView(r, Qt.AspectRatioMode.KeepAspectRatio)
+            self.viewport().update()
+
+    def fit_rect(self, r: QRectF, pad: float) -> None:
+        """Show ``r`` with ``pad`` times its larger side around it."""
+        p = max(r.width(), r.height()) * pad
+        self.fitInView(r.adjusted(-p, -p, p, p), Qt.AspectRatioMode.KeepAspectRatio)
+        self.viewport().update()
+
+    def zoom(self, factor: float) -> None:
+        scale = self.transform().m11() * factor
+        if (r := self.extent()) is not None:
+            fit = min(self.viewport().width() / max(r.width(), 1e-9), self.viewport().height() / max(r.height(), 1e-9))
+            if scale < fit * 0.5 or scale > 50.0:  # not past half the whole view, nor closer than 2 cm a pixel
+                return
+        self.scale(factor, factor)
+        self.viewport().update()
+
+    def add_overlay(self, widget: QWidget, corner: str) -> None:
+        """Keep ``widget`` (a child of this view) in a top corner: "tl" or "tr"."""
+        widget.setParent(self)
+        self._overlays.append((widget, corner))
+        self.place_overlays()
+
+    def place_overlays(self):
+        for w, corner in self._overlays:
+            w.adjustSize()
+            x = 12 if corner.endswith("l") else self.width() - w.width() - 12
+            w.move(x, 12)
+
+    def _zoom_buttons(self):
+        box = QWidget()
+        lay = QVBoxLayout(box)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(1)
+        for text, tip, fn in (("+", "Zoom in", lambda: self.zoom(1.4)), ("−", "Zoom out", lambda: self.zoom(1 / 1.4)),
+                              ("⤢", "Whole map", self.fit)):
+            b = QToolButton()
+            b.setText(text)
+            b.setToolTip(tip)
+            b.setFixedSize(28, 26)
+            b.setStyleSheet("QToolButton { background: #ffffff; border: none; font-size: 15px; color: #1c1917; }"
+                            "QToolButton:hover { background: #f0efed; }")
+            b.clicked.connect(fn)
+            lay.addWidget(b)
+        self.add_overlay(box, "tl")
+
+    # -- events and painting
+    def resizeEvent(self, e):  # noqa: N802
+        super().resizeEvent(e)
+        self.place_overlays()
+
+    def wheelEvent(self, e):  # noqa: N802
+        self.zoom(1.0015 ** e.angleDelta().y())
+
+    def mousePressEvent(self, e):  # noqa: N802
+        self._press = e.position()
+        super().mousePressEvent(e)
+
+    def mouseReleaseEvent(self, e):  # noqa: N802
+        super().mouseReleaseEvent(e)
+        if self._press is not None and (e.position() - self._press).manhattanLength() < 4 \
+                and self.extent() is not None:
+            self.on_click(self.mapToScene(e.position().toPoint()))
+        self._press = None
+
+    def mouseMoveEvent(self, e):  # noqa: N802
+        super().mouseMoveEvent(e)
+        if self.extent() is not None:
+            self.on_hover(self.mapToScene(e.position().toPoint()), e.buttons() != Qt.MouseButton.NoButton)
+
+    def drawForeground(self, painter: QPainter, rect):  # noqa: N802
+        painter.save()
+        painter.resetTransform()
+        vw, vh = self.viewport().width(), self.viewport().height()
+        if self.extent() is None:
+            painter.setPen(QColor("#a8a29e"))
+            painter.drawText(QRectF(0, 0, vw, vh), Qt.AlignmentFlag.AlignCenter, self.placeholder)
+            painter.restore()
+            return
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        # scale bar: a round length near 110 px
+        metres_per_px = 1 / max(self.transform().m11(), 1e-12)
+        target = 110 * metres_per_px
+        nice = 10 ** math.floor(math.log10(target))
+        length = next(m * nice for m in (5, 2, 1) if m * nice <= target)
+        px = length / metres_per_px
+        x0, y0 = 14, vh - 18
+        painter.fillRect(QRectF(x0, y0, px, 5), self.ink)
+        painter.setPen(self.ink)
+        painter.drawText(QRectF(x0, y0 - 18, px + 60, 16), Qt.AlignmentFlag.AlignLeft,
+                         f"{length / 1000:g} km" if length >= 1000 else f"{length:g} m")
+        self.draw_extra(painter, vw, vh, x0 + px, y0)
+        painter.restore()
+
+
+# ---- the prospectivity map ---------------------------------------------------------------------
+class MapView(BaseMap):
+    target_clicked = Signal(str)  # a target's id, or "" for a click on the map outside every target
+    hovered = Signal(str)  # "26.412 E, 12.318 S · score 0.84"
+
+    def __init__(self, placeholder: str = "The prospectivity map appears here after training."):
+        super().__init__(placeholder, "#1b1330", "#ffffff")
         self.data: dict | None = None
         self.band = "score"
         self.range = (0.0, 1.0)
         self.raster: QGraphicsPixmapItem | None = None
-        self.groups: dict[str, QGraphicsItemGroup] = {}
         self.target_items: dict[str, QGraphicsPathItem] = {}
         self.selected: str | None = None
-        self._press = None
         self._to_lonlat = None
         self._readout = ""  # drawn in the bottom-right corner
         self._hover: tuple[float, float] | None = None
-        self._overlays: list[tuple[QWidget, str]] = []
-        self._zoom_buttons()
+
+    def extent(self) -> QRectF | None:
+        return self.raster.sceneBoundingRect() if self.raster is not None else None
 
     # -- data
     def set_data(self, data: dict | None) -> None:
@@ -198,27 +357,13 @@ class MapView(QGraphicsView):
             self._readout = self.readout(*self._hover)
         self.viewport().update()
 
-    def _group(self, name: str, z: float) -> QGraphicsItemGroup:
-        g = QGraphicsItemGroup()
-        g.setZValue(z)
-        self.scene().addItem(g)
-        self.groups[name] = g
-        return g
-
     def _add_lines(self, name, gdf):
         g = self._group(name, 1)
         for geom in gdf.geometry:
-            if geom is None or geom.is_empty:
-                continue
-            path = QPainterPath()
-            for line in getattr(geom, "geoms", [geom]):
-                pts = list(line.coords)
-                path.moveTo(pts[0][0], -pts[0][1])
-                for x, y in pts[1:]:
-                    path.lineTo(x, -y)
-            item = QGraphicsPathItem(path)
-            item.setPen(_cosmetic("#e2e8f0", 1.2))
-            g.addToGroup(item)
+            if geom is not None and not geom.is_empty:
+                item = QGraphicsPathItem(line_path(geom))
+                item.setPen(_cosmetic("#e2e8f0", 1.2))
+                g.addToGroup(item)
         g.setOpacity(0.55)
 
     def _add_points(self, name, gdf, colour):
@@ -244,15 +389,7 @@ class MapView(QGraphicsView):
             g.addToGroup(item)
             self.target_items[row.target_id] = item
             b = row.geometry.bounds
-            label = QGraphicsSimpleTextItem(row.target_id)
-            label.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIgnoresTransformations)
-            label.setBrush(QColor("#ffffff"))
-            font = label.font()
-            font.setBold(True)
-            font.setPixelSize(11)
-            label.setFont(font)
-            label.setPos(b[2], -b[3])
-            g.addToGroup(label)
+            g.addToGroup(map_label(row.target_id, b[2], b[3], "#ffffff"))
         self._style_targets()
 
     def _style_targets(self):
@@ -264,35 +401,13 @@ class MapView(QGraphicsView):
             item.setZValue(1 if on else 0)
 
     # -- what the page asks for
-    def set_layer_visible(self, name: str, on: bool) -> None:
-        if name in self.groups:
-            self.groups[name].setVisible(on)
-
     def select_target(self, tid: str | None) -> None:
         self.selected = tid if tid in self.target_items else None
         self._style_targets()
 
     def zoom_to_target(self, tid: str) -> None:
         if tid in self.target_items:
-            r = self.target_items[tid].path().boundingRect()
-            pad = max(r.width(), r.height()) * 1.5  # the target with its surroundings
-            self.fitInView(r.adjusted(-pad, -pad, pad, pad), Qt.AspectRatioMode.KeepAspectRatio)
-            self.viewport().update()
-
-    def fit(self) -> None:
-        if self.raster is not None:
-            self.fitInView(self.raster.sceneBoundingRect(), Qt.AspectRatioMode.KeepAspectRatio)
-            self.viewport().update()
-
-    def zoom(self, factor: float) -> None:
-        scale = self.transform().m11() * factor
-        if self.raster is not None:
-            fit = min(self.viewport().width() / max(self.raster.sceneBoundingRect().width(), 1e-9),
-                      self.viewport().height() / max(self.raster.sceneBoundingRect().height(), 1e-9))
-            if scale < fit * 0.5 or scale > 50.0:  # not past half the whole map, nor closer than 2 cm a pixel
-                return
-        self.scale(factor, factor)
-        self.viewport().update()
+            self.fit_rect(self.target_items[tid].path().boundingRect(), 1.5)  # the target with its surroundings
 
     def target_at(self, scene_point: QPointF) -> str:
         if "targets" in self.groups and not self.groups["targets"].isVisible():
@@ -323,98 +438,30 @@ class MapView(QGraphicsView):
         value = f"{v:.0f}" if self.band == "percentile" else f"{v:.2f}"
         return f"{where} · {BANDS[self.band][2].lower()} {value}"
 
-    def add_overlay(self, widget: QWidget, corner: str) -> None:
-        """Keep ``widget`` (a child of this view) in a corner: "tl", "tr"."""
-        widget.setParent(self)
-        self._overlays.append((widget, corner))
-        self.place_overlays()
-
     # -- mouse and painting
-    def _zoom_buttons(self):
-        box = QWidget()
-        lay = QVBoxLayout(box)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(1)
-        for text, tip, fn in (("+", "Zoom in", lambda: self.zoom(1.4)), ("−", "Zoom out", lambda: self.zoom(1 / 1.4)),
-                              ("⤢", "Whole map", self.fit)):
-            b = QToolButton()
-            b.setText(text)
-            b.setToolTip(tip)
-            b.setFixedSize(28, 26)
-            b.setStyleSheet("QToolButton { background: #ffffff; border: none; font-size: 15px; color: #1c1917; }"
-                            "QToolButton:hover { background: #f0efed; }")
-            b.clicked.connect(fn)
-            lay.addWidget(b)
-        self.add_overlay(box, "tl")
+    def on_click(self, p: QPointF) -> None:
+        tid = self.target_at(p)
+        self.select_target(tid or None)
+        self.target_clicked.emit(tid)
 
-    def place_overlays(self):
-        for w, corner in self._overlays:
-            w.adjustSize()
-            x = 12 if corner.endswith("l") else self.width() - w.width() - 12
-            w.move(x, 12)
+    def on_hover(self, p: QPointF, dragging: bool) -> None:
+        self._hover = (p.x(), -p.y())
+        self._readout = self.readout(*self._hover)
+        self.hovered.emit(self._readout)
+        self.viewport().update()
+        if not dragging:  # leave the closed hand alone while dragging
+            over = self.target_at(p)
+            self.viewport().setCursor(Qt.CursorShape.PointingHandCursor if over else Qt.CursorShape.OpenHandCursor)
 
-    def resizeEvent(self, e):  # noqa: N802
-        super().resizeEvent(e)
-        self.place_overlays()
-
-    def wheelEvent(self, e):  # noqa: N802
-        self.zoom(1.0015 ** e.angleDelta().y())
-
-    def mousePressEvent(self, e):  # noqa: N802
-        self._press = e.position()
-        super().mousePressEvent(e)
-
-    def mouseReleaseEvent(self, e):  # noqa: N802
-        super().mouseReleaseEvent(e)
-        if self._press is not None and (e.position() - self._press).manhattanLength() < 4 and self.data is not None:
-            tid = self.target_at(self.mapToScene(e.position().toPoint()))
-            self.select_target(tid or None)
-            self.target_clicked.emit(tid)
-        self._press = None
-
-    def mouseMoveEvent(self, e):  # noqa: N802
-        super().mouseMoveEvent(e)
-        if self.data is not None:
-            p = self.mapToScene(e.position().toPoint())
-            self._hover = (p.x(), -p.y())
-            self._readout = self.readout(*self._hover)
-            self.hovered.emit(self._readout)
-            self.viewport().update()
-            if e.buttons() == Qt.MouseButton.NoButton:  # leave the closed hand alone while dragging
-                over = self.target_at(p)
-                self.viewport().setCursor(Qt.CursorShape.PointingHandCursor if over else Qt.CursorShape.OpenHandCursor)
-
-    def drawForeground(self, painter: QPainter, rect):  # noqa: N802
-        painter.save()
-        painter.resetTransform()
-        vw, vh = self.viewport().width(), self.viewport().height()
-        if self.data is None:
-            painter.setPen(QColor("#d6d3d1"))
-            painter.drawText(QRectF(0, 0, vw, vh), Qt.AlignmentFlag.AlignCenter, self.placeholder)
-            painter.restore()
-            return
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        white = QColor("#ffffff")
-        # scale bar: a round length near 110 px
-        metres_per_px = 1 / max(self.transform().m11(), 1e-12)
-        target = 110 * metres_per_px
-        nice = 10 ** math.floor(math.log10(target))
-        length = next(m * nice for m in (5, 2, 1) if m * nice <= target)
-        px = length / metres_per_px
-        x0, y0 = 14, vh - 18
-        painter.fillRect(QRectF(x0, y0, px, 5), white)
-        painter.setPen(white)
-        painter.drawText(QRectF(x0, y0 - 18, px + 60, 16), Qt.AlignmentFlag.AlignLeft,
-                         f"{length / 1000:g} km" if length >= 1000 else f"{length:g} m")
-        # colour bar of the current band
+    def draw_extra(self, painter: QPainter, vw: int, vh: int, x: float, y0: float) -> None:
         from matplotlib import colormaps
 
-        cmap = colormaps[BANDS[self.band][0]]
+        cmap = colormaps[BANDS[self.band][0]]  # the current band's colour bar
         grad = QLinearGradient(0, 0, 120, 0)
         for i in range(6):
             r, g, b, _ = cmap(i / 5)
             grad.setColorAt(i / 5, QColor.fromRgbF(r, g, b))
-        lx = x0 + px + 40
+        lx = x + 40
         lo, hi = self.range
         fmt = (lambda v: f"{v:.0f}") if self.band == "percentile" else (lambda v: f"{v:.2f}")
         painter.drawText(QRectF(lx, y0 - 6, 40, 16), Qt.AlignmentFlag.AlignRight, fmt(lo))
@@ -428,4 +475,3 @@ class MapView(QGraphicsView):
             font.setPixelSize(11)
             painter.setFont(font)
             painter.drawText(QRectF(vw - 330, vh - 26, 316, 16), Qt.AlignmentFlag.AlignRight, self._readout)
-        painter.restore()
