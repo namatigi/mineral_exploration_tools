@@ -2,6 +2,9 @@
 
 import json
 import os
+import re
+import sys
+import textwrap
 import time
 
 import geopandas as gpd
@@ -102,6 +105,17 @@ def test_window_runs_the_demo_and_shows_results(tmp_path, monkeypatch):
     assert runs["run"].tolist() == [2, 1] and runs["changes"].iloc[0] == "2 → 3 bags"
     assert json.loads((Config.load(cfg).path("outputs") / "model_report.json").read_text())["run"] == 2
     assert pros.quality.note.text().startswith("run 2 · trained")
+
+    from zamex.app.resources import gcs_binary
+
+    if gcs_binary() is not None:  # the real zamex-gcs, where it has been built: its --json output end to end
+        drone = win.pages["Drone survey"]
+        drone.check_all()
+        win.wait()
+        labels = drone.missions.model().frame()["checks"].tolist()
+        assert labels and all(re.fullmatch(r"[✓✖] \d+/\d+", label) for label in labels), labels
+        saved = json.loads((Config.load(cfg).path("missions") / "plan_checks.json").read_text())
+        assert saved and all(r["fenced"] and r["max_range_m"] > 0 for r in saved.values())
     assert win.save_screenshots(tmp_path / "shots") == 0 and len(list((tmp_path / "shots").glob("*.png"))) == 7
 
 
@@ -692,3 +706,61 @@ def test_progress_and_cancel_in_the_status_bar(tmp_path):
     win.run("Quick task", lambda: progress.advance(1, 1), after=lambda _: after.append("quick"))
     win.wait()
     assert after == ["quick"] and win.status.text() == "Quick task: done" and win.cancel_button.isHidden()
+
+
+FAKE_GCS = """
+import json, sys
+args = sys.argv
+plan = args[args.index("--plan") + 1]
+bad = "T001_sortie02" in plan
+print(json.dumps({"plan": plan, "ok": not bad, "problems": ["a waypoint is 1052 m from launch, beyond the 1000 m limit"]
+                  if bad else [], "items": 19, "positional": 17, "max_alt_m": 40.0, "max_range_m": 1052.0 if bad else
+                  800.0, "flight_m": 8971.0, "est_minutes": 18.7, "fenced": "--fence" in args}))
+sys.exit(2 if bad else 0)
+"""
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the stand-in for zamex-gcs is a shell script")
+def test_flight_plan_checks_on_the_drone_page(tmp_path, monkeypatch):
+    """Check results in the flight-plan table, an alert naming each failing plan and why, the sidebar, and
+    results that go out of date when a plan changes."""
+    from zamex.app import pages
+
+    cfg = proj.create_project(tmp_path / "Pilot", "Pilot", (27.6, -12.7, 28.0, -12.3), resolution_m=500)
+    m = Config.load(cfg).path("missions")
+    m.mkdir(parents=True)
+    pd.DataFrame({"target_id": ["T001", "T002"], "status": ["new target"] * 2, "sorties": [2, 1],
+                  "fence_file": ["T001_fence.csv", "T002_fence.csv"]}).to_csv(m / "mission_summary.csv", index=False)
+    for name in ("T001_sortie01", "T001_sortie02", "T002_sortie01"):
+        (m / f"{name}.waypoints").write_text("QGC WPL 110\n")
+    for tid in ("T001", "T002"):
+        (m / f"{tid}_fence.csv").write_text("lon,lat\n")
+    (tmp_path / "fake_gcs.py").write_text(textwrap.dedent(FAKE_GCS))
+    fake = tmp_path / "zamex-gcs"  # a #! line can't hold a path with spaces: a shell script runs the Python one
+    fake.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{tmp_path / "fake_gcs.py"}" "$@"\n')
+    fake.chmod(0o755)
+    monkeypatch.setattr(pages, "gcs_binary", lambda: fake)
+
+    win = _window(cfg)
+    page = win.pages["Drone survey"]
+    assert page.missions.model().frame()["checks"].tolist() == ["not checked"] * 2 and page.check_box.isHidden()
+    page.check_all()
+    win.wait()
+    assert "Check all flight plans: done" in win.console.toPlainText(), "failing plans are a result, not an error"
+    assert page.missions.model().frame()["checks"].tolist() == ["✖ 1/2", "✓ 1/1"]
+    text = page.check_text.text()
+    assert not page.check_box.isHidden() and page.check_box.objectName() == "alertBad"
+    assert "1 of 3 checked flight plans fails a check" in text and "T001_sortie02</b>: a waypoint is 1052 m" in text
+    st = win.step_status["Drone survey"]
+    assert st.state == "attention" and st.count == 1 and win.nav.items["Drone survey"][2].text() == "1"
+    page.missions.selectRow(0)
+    assert not page.fly_warning.isHidden() and page.fly_warning.text().startswith("1 of T001's flight plans fail")
+    page.missions.selectRow(1)
+    assert page.fly_warning.isHidden()
+
+    later = time.time() + 60  # T001 planned again: its results no longer apply
+    os.utime(m / "T001_sortie02.waypoints", (later, later))
+    win.refresh_all()
+    assert page.missions.model().frame()["checks"].tolist() == ["out of date", "✓ 1/1"]
+    assert win.step_status["Drone survey"].state == "done" and page.check_box.objectName() == "alertGood"
+    assert page.check_text.text().startswith("<b>2 flight plans passed every check</b>")

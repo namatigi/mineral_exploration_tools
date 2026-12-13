@@ -26,7 +26,7 @@ struct Cli {
 #[derive(Subcommand)]
 enum Cmd {
     /// Check a plan offline; no aircraft needed
-    Check(PlanArgs),
+    Check(CheckArgs),
     /// Upload a plan and read it back to verify it; does not arm
     Upload {
         /// MAVLink address, e.g. udpin:0.0.0.0:14550, tcpout:127.0.0.1:5760, serial:/dev/ttyUSB0:57600
@@ -73,6 +73,15 @@ struct PlanArgs {
     /// Cruise speed for time estimates, m/s
     #[arg(long, default_value_t = 8.0)]
     speed: f64,
+}
+
+#[derive(Args)]
+struct CheckArgs {
+    #[command(flatten)]
+    plan: PlanArgs,
+    /// Print the result as one JSON object (what zamex Desktop reads) instead of the report
+    #[arg(long)]
+    json: bool,
 }
 
 #[derive(Args)]
@@ -139,6 +148,40 @@ fn load(args: &PlanArgs) -> AnyResult<(Plan, Option<Fence>, PlanReport)> {
     };
     let report = check_plan(&plan, fence.as_ref(), &limits);
     Ok((plan, fence, report))
+}
+
+/// A JSON string literal (the crate has no JSON library; plan paths and problem texts are the only strings).
+fn json_str(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for ch in s.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+fn json_num(x: f64) -> String {
+    if x.is_finite() { format!("{x:.2}") } else { "null".into() }
+}
+
+/// The check result as one JSON object: the same facts and problems as `print_report`.
+fn report_json(path: &Path, r: &PlanReport, fenced: bool) -> String {
+    let problems: Vec<String> = r.problems.iter().map(|p| json_str(p)).collect();
+    format!(
+        "{{\"plan\":{},\"ok\":{},\"problems\":[{}],\"items\":{},\"positional\":{},\"max_alt_m\":{},\
+         \"max_range_m\":{},\"flight_m\":{},\"est_minutes\":{},\"fenced\":{}}}",
+        json_str(&path.display().to_string()), r.ok(), problems.join(","), r.n_items, r.n_nav,
+        json_num(r.max_alt_m), json_num(r.max_range_m), json_num(r.flight_m), json_num(r.est_minutes), fenced
+    )
 }
 
 fn print_report(path: &Path, r: &PlanReport, fenced: bool) {
@@ -350,9 +393,13 @@ fn simulate(a: SimArgs) -> AnyResult<ExitCode> {
 
 fn run() -> AnyResult<ExitCode> {
     match Cli::parse().cmd {
-        Cmd::Check(a) => {
-            let (_, fence, report) = load(&a)?;
-            print_report(&a.plan, &report, fence.is_some());
+        Cmd::Check(c) => {
+            let (_, fence, report) = load(&c.plan)?;
+            if c.json {
+                println!("{}", report_json(&c.plan.plan, &report, fence.is_some()));
+            } else {
+                print_report(&c.plan.plan, &report, fence.is_some());
+            }
             Ok(if report.ok() { ExitCode::SUCCESS } else { ExitCode::from(2) })
         }
         Cmd::Upload { connect: addr, plan: a } => {
@@ -396,5 +443,29 @@ fn main() -> ExitCode {
             eprintln!("error: {e}");
             ExitCode::from(1)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn json_strings_are_escaped() {
+        assert_eq!(json_str(r#"a "b" \ c"#), r#""a \"b\" \\ c""#);
+        assert_eq!(json_str("line\nbreak\u{1}"), "\"line\\nbreak\\u0001\"");
+    }
+
+    #[test]
+    fn report_json_has_the_facts_and_problems() {
+        let r = PlanReport {
+            n_items: 12, n_nav: 9, max_alt_m: 40.0, max_range_m: 1620.4, flight_m: 8800.0, est_minutes: 18.3,
+            uses_terrain_frame: false, problems: vec!["furthest waypoint 1620 m from launch, limit 1500 m".into()],
+        };
+        let j = report_json(Path::new("T004_sortie04.waypoints"), &r, true);
+        assert!(j.starts_with(r#"{"plan":"T004_sortie04.waypoints","ok":false,"problems":["furthest"#), "{j}");
+        assert!(j.contains(r#""max_range_m":1620.40"#) && j.ends_with(r#""fenced":true}"#), "{j}");
+        assert!(report_json(Path::new("p"), &PlanReport { problems: vec![], max_alt_m: f64::NAN, ..r }, false)
+            .contains(r#""ok":true,"problems":[],"items":12,"positional":9,"max_alt_m":null"#));
     }
 }

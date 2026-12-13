@@ -8,7 +8,6 @@ import functools
 import importlib.util
 import json
 import re
-import subprocess
 from datetime import datetime
 from pathlib import Path
 
@@ -48,7 +47,7 @@ from PySide6.QtWidgets import (
 
 from zamex import geosoft, progress
 from zamex.app import project as proj
-from zamex.app import status, theme
+from zamex.app import plancheck, status, theme
 from zamex.app.resources import access_hint, default_projects_dir, gcs_binary
 from zamex.app.coverage import coverage
 from zamex.app.mapview import MapView, map_data
@@ -1199,12 +1198,26 @@ class DronePage(Page):
         self.home.setMinimumWidth(330)
         self.actions.addWidget(self.home)
         self.add_action("Plan drone surveys", self.plan, primary=True)
-        self.add_action("Check flight plans of selected target", self.check)
+        self.add_action("Check all flight plans", self.check_all,
+                        tip="zamex-gcs check on every flight plan: the same safety checks as zamex-gcs fly")
+        self.add_action("Check selected target", self.check)
         self.add_action("Open flight-plans folder", lambda: open_path(self.cfg().path("missions")))
         self.finish_actions()
         self.missions = table()
         self.missions.selectionModel().selectionChanged.connect(lambda *_: self._update_command())
         self.layout_.addWidget(Card("Flight plans", "select a target to see how to fly it", self.missions), 1)
+        self.check_box = QFrame()
+        cl = QHBoxLayout(self.check_box)
+        cl.setContentsMargins(12, 8, 12, 9)
+        self.check_mark = QLabel()
+        self.check_mark.setStyleSheet("font-size: 16px; font-weight: 700;")
+        self.check_text = QLabel()
+        self.check_text.setWordWrap(True)
+        self.check_text.setTextFormat(Qt.TextFormat.RichText)
+        cl.addWidget(self.check_mark, 0, Qt.AlignmentFlag.AlignTop)
+        cl.addWidget(self.check_text, 1)
+        self.check_box.hide()
+        self.layout_.addWidget(self.check_box)
         box = Card("Flying a plan", "in a terminal, with the RC transmitter in hand", padded=True)
         bl = QHBoxLayout()
         self.command = QLineEdit()
@@ -1219,6 +1232,11 @@ class DronePage(Page):
                       "type FLY.")
         note.setObjectName("muted")
         box.body.addWidget(note)
+        self.fly_warning = QLabel()
+        self.fly_warning.setWordWrap(True)
+        self.fly_warning.setStyleSheet(f"color: {theme.BAD};")
+        self.fly_warning.hide()
+        box.body.addWidget(self.fly_warning)
         self.layout_.addWidget(box)
 
     def plan(self):
@@ -1248,32 +1266,70 @@ class DronePage(Page):
         port = "serial:COM3:57600" if os.name == "nt" else "serial:/dev/ttyUSB0:57600"  # the telemetry radio
         self.command.setText(f'"{gcs or "zamex-gcs"}" fly --connect {port} '
                              f'--plan "{plan}" --fence "{fence}"')
+        t = getattr(self, "_checks", {}).get(str(row["target_id"]))
+        self.fly_warning.setVisible(bool(t and t["failed"]))
+        if t and t["failed"]:
+            self.fly_warning.setText(f"{len(t['failed'])} of {row['target_id']}'s flight plans fail a check: "
+                                     "zamex-gcs fly would refuse them. See above.")
 
     def check(self):
         row = self._selected()
+        if row is None:
+            QMessageBox.information(self, "Check flight plans", "Plan drone surveys first.")
+            return
+        self._check([str(row["target_id"])], f"Check the flight plans of {row['target_id']}")
+
+    def check_all(self):
+        df = self.missions.model().frame()
+        if not len(df):
+            QMessageBox.information(self, "Check flight plans", "Plan drone surveys first.")
+            return
+        self._check([str(t) for t in df["target_id"]], "Check all flight plans")
+
+    def _check(self, target_ids: list[str], label: str) -> None:
         gcs = gcs_binary()
-        if row is None or gcs is None:
+        if gcs is None:
             QMessageBox.information(self, "Check flight plans",
-                                    "Plan drone surveys first." if row is None else "zamex-gcs was not found.")
+                                    "zamex-gcs was not found. It comes with the installers; from source, build it "
+                                    "with: cargo build --release -p zamex-gcs")
             return
         cfg = self.cfg()
-        missions = cfg.path("missions")
-        fence = missions / str(row.get("fence_file", f"{row['target_id']}_fence.csv"))
-        plans = sorted(missions.glob(f"{row['target_id']}_sortie*.waypoints"))
 
-        def job():
-            bad = 0
-            for p in plans:
-                r = subprocess.run([str(gcs), "check", "--plan", str(p), "--fence", str(fence),
-                                    "--max-range", str(cfg.survey.max_range_m),
-                                    "--max-flight", str(cfg.survey.max_sortie_m)], capture_output=True, text=True)
-                print(r.stdout.strip())
-                bad += r.returncode != 0
-                progress.advance(plans.index(p) + 1, len(plans), "flight plans checked")
-            print(f"\n{len(plans) - bad} of {len(plans)} flight plans passed.")
-            return bad
+        def job():  # plans that fail are a result, shown on the page, not a failed task
+            plancheck.check_plans(cfg, gcs, target_ids)
 
-        self.win.run(f"Check flight plans of {row['target_id']}", job)
+        self.win.run(label, job)
+
+    def _show_checks(self, cfg, df) -> dict:
+        """The Checks column's values, and the alert below the table."""
+        checks = plancheck.by_target(cfg, [str(t) for t in df["target_id"]]) if df is not None else {}
+        failed = [r for t in checks.values() for r in t["failed"]]
+        n_plans = sum(t["plans"] for t in checks.values())
+        n_checked = sum(t["checked"] for t in checks.values())
+        self.check_box.setVisible(bool(n_checked))
+        if failed:
+            self.check_box.setObjectName("alertBad")
+            self.check_mark.setText("✖")
+            self.check_mark.setStyleSheet(f"font-size: 16px; font-weight: 700; color: {theme.BAD};")
+            shown = "".join(f"<br><b>{r['plan'].replace('.waypoints', '')}</b>: {'; '.join(r['problems'])}"
+                            for r in failed[:6])
+            more = f"<br>… and {len(failed) - 6} more (see the activity log)" if len(failed) > 6 else ""
+            self.check_text.setText(
+                f"<b>{len(failed)} of {n_checked} checked flight plan{'s' if n_checked != 1 else ''} fail"
+                f"{'s' if len(failed) == 1 else ''} a check</b>; zamex-gcs fly would refuse them.{shown}{more}"
+                f"<br><span style='color:{theme.MUTED}'>Move the launch point (box above) and plan again, or change "
+                "the limits under survey in the configuration.</span>")
+        else:
+            self.check_box.setObjectName("alertGood")
+            self.check_mark.setText("✓")
+            self.check_mark.setStyleSheet(f"font-size: 16px; font-weight: 700; color: {theme.OK};")
+            rest = n_plans - n_checked
+            self.check_text.setText(f"<b>{n_checked} flight plan{'s' if n_checked != 1 else ''} passed every check"
+                                    "</b>: geofence, altitude, distance from launch, flight length and mission "
+                                    "structure." + (f" {rest} not checked yet, or changed since." if rest else ""))
+        self.check_box.style().unpolish(self.check_box)  # the object name picks the colours
+        self.check_box.style().polish(self.check_box)
+        return checks
 
     def refresh(self):
         cfg = self.cfg()
@@ -1283,6 +1339,9 @@ class DronePage(Page):
         if df is not None:
             df = df[[c for c in ("target_id", "status", "area_km2", "n_lines", "line_km", "sorties", "flight_minutes",
                                  "max_range_m", "within_line_of_sight", "fence_file") if c in df.columns]]
+        self._checks = self._show_checks(cfg, df)
+        if df is not None:
+            df.insert(1, "checks", [plancheck.label(self._checks[str(t)]) for t in df["target_id"]])
         set_table(self.missions, df)
         self._update_command()
 

@@ -66,6 +66,8 @@ QLabel#cardNote {{ color: {MUTED}; font-size: 11px; }}
 QPushButton#segment {{ border-radius: 0; padding: 3px 10px; margin: 0 -1px 0 0; }}
 QPushButton#segment:checked {{ background: {ACCENT}; border-color: {ACCENT_DARK}; color: #ffffff; font-weight: 600; }}
 QFrame#mapPopup {{ background: #ffffff; border: 1px solid {LINE}; border-radius: 8px; }}
+QFrame#alertBad {{ background: #fef2f2; border: 1px solid #fecaca; border-radius: 8px; }}
+QFrame#alertGood {{ background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 8px; }}
 QFrame#callout {{ background: #fdf6f1; border: 1px solid #f3d6c4; border-radius: 8px; }}
 QFrame#stepCard {{ background: #ffffff; border: 1px solid {LINE}; border-radius: 8px; }}
 QFrame#stepCard:hover {{ border-color: {FAINT}; }}

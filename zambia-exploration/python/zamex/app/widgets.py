@@ -87,7 +87,7 @@ def run_cli(args: list[str]):
 
 #: Status words in tables, coloured like the design's pills.
 STATUS_COLOURS = {"error": theme.BAD, "rejected": theme.BAD, "missing": theme.WARN, "warning": theme.WARN,
-                  "flagged": theme.WARN, "found": theme.OK, "new target": "#1d4ed8"}
+                  "flagged": theme.WARN, "found": theme.OK, "new target": "#1d4ed8", "out of date": theme.WARN}
 
 
 class PandasModel(QAbstractTableModel):
@@ -119,8 +119,11 @@ class PandasModel(QAbstractTableModel):
         numeric = isinstance(v, (int, float, np.integer, np.floating)) and not isinstance(v, (bool, np.bool_))
         if role == Qt.ItemDataRole.TextAlignmentRole and numeric:
             return int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        if role == Qt.ItemDataRole.ForegroundRole and isinstance(v, str) and v.lower() in STATUS_COLOURS:
-            return QColor(STATUS_COLOURS[v.lower()])
+        if role == Qt.ItemDataRole.ForegroundRole and isinstance(v, str):
+            if v.lower() in STATUS_COLOURS:
+                return QColor(STATUS_COLOURS[v.lower()])
+            if v[:1] in ("✓", "✖"):  # check results: ✓ 4/4, ✖ 3/4
+                return QColor(theme.OK if v[0] == "✓" else theme.BAD)
         return None
 
     def headerData(self, section, orientation, role=Qt.ItemDataRole.DisplayRole):  # noqa: N802

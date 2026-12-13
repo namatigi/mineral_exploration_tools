@@ -69,7 +69,15 @@ def drone_survey(cfg, cfg_path) -> StepStatus:
         return StepStatus(TODO, ["No flight plans yet"])
     flights = int(m["sorties"].sum()) if "sorties" in m else 0
     hours = float(m["flight_minutes"].sum()) / 60 if "flight_minutes" in m else 0.0
-    return StepStatus(DONE, [f"{len(m)} targets · {flights} flights", f"{hours:.1f} h of flying planned"])
+    lines = [f"{len(m)} targets · {flights} flights", f"{hours:.1f} h of flying planned"]
+    from zamex.app import plancheck
+
+    checks = plancheck.by_target(cfg, [str(t) for t in m["target_id"]])
+    failed = sum(len(t["failed"]) for t in checks.values())
+    if failed:  # zamex-gcs fly would refuse these plans
+        what = f"{failed} flight plan{'s' if failed != 1 else ''} fail{'s' if failed == 1 else ''} a check"
+        return StepStatus(ATTENTION, lines + [what], failed, what)
+    return StepStatus(DONE, lines)
 
 
 def drone_data(cfg, cfg_path) -> StepStatus:
