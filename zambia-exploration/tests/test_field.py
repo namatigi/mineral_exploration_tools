@@ -200,11 +200,40 @@ def test_full_season_and_model_feedback(season):
     raw_crm = [f for f in saved["failures"] if (f["source"], f["check"]) == ("pxrf_raw", "crm")]
     assert len(raw_crm) == q["pxrf_raw"]["crm"]["n_failed"] and "% recovery" in raw_crm[0]["detail"]
 
-    a = soil_anomalies(cfg)
-    assert a["anomalies"] > 0 and a["map"].exists()
+    # QA/QC batch by batch: the demo lab creeps up 2-16 % over six batches; every CRM passes the +/-20 % check,
+    # but the batch rules catch the drift, and the chart is drawn.
+    lab_series = [s for s in saved["batch_series"] if s["source"] == "lab"]
+    assert lab_series and all(s["batches"] == 6 and s["flagged"] >= 1 for s in lab_series), lab_series
+    assert lab_series[0]["latest"]["batch"] == "ZM26-006" and result["control_chart"].exists()
+    import openpyxl
+
+    assert "lab_crm_batches" in openpyxl.load_workbook(result["report"]).sheetnames
+
+    a = soil_anomalies(cfg)  # the demo config: Cu with Co and As, thresholds per horizon
+    assert a["anomalies"] > 0 and a["map"].exists() and a["elements"] == ["Cu", "Co", "As"]
+    assert {g["ground"] for g in a["by_ground"]} >= {"B", "laterite"} and a["map"].name == "soil_Cu_Co_As_index.png"
+    single = soil_anomalies(cfg, pathfinders=[], group_by="")
+    by_ground = soil_anomalies(cfg, pathfinders=[])
+    lat = {g["ground"]: g for g in by_ground["by_ground"]}
+    assert lat["laterite"]["background_ppm"] > 1.3 * lat["B"]["background_ppm"], "laterite carries more copper"
+    geo = Hub(cfg).read_vector("soil_geochem")
+    on_laterite = geo[(geo["qc_type"] == "routine") & (geo["horizon"] == "laterite")]
+    assert single["by_ground"][0]["ground"] == "all" and len(on_laterite) > 0
+    a = soil_anomalies(cfg)  # back to the index for the model below
     base = run_model(cfg)
     cfg.model.extra_positive_layers = ["soil_anomalies"]
     cfg.model.reliable_negative_layers = ["soil_barren"]
     fed = run_model(cfg)
     assert fed["positive_cells"] > base["positive_cells"]
     assert fed["reliable_negative_cells"] > 0
+
+    # a report on a target over the sampled ground tells its follow-up, whatever number the target had
+    import re
+
+    from zamex.report import target_report
+
+    targets = gpd.read_file(cfg.path("outputs") / "targets.gpkg", layer="targets")
+    samples = Hub(cfg).read_vector("soil_samples")
+    on_ground = targets[targets.intersects(samples.geometry.buffer(cfg.field.target_margin_m).union_all())]
+    pdf = target_report(cfg, on_ground["target_id"].iloc[0])
+    assert len(re.findall(rb"/Type\s*/Page[^s]", pdf.read_bytes())) == 2, "two pages"

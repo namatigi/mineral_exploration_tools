@@ -116,6 +116,10 @@ _DATETIME_NAMES = (
     "dateandtime",
 )
 _DATE_NAMES = ("date", "testdate", "readingdate", "analysisdate")
+#: Lab certificate columns naming the batch a sample was analysed in (QA/QC batch by batch)
+_BATCH_NAMES = ("batch", "batchno", "batchnumber", "batchid", "job", "jobno", "jobnumber", "jobid", "workorder",
+                "workorderno", "workordernumber", "certificate", "certificateno", "certificatenumber", "certno",
+                "despatch", "despatchno", "dispatch", "dispatchno", "submission", "submissionno")
 _TIME_NAMES = ("time", "testtime", "readingtime", "analysistime")
 _MODE_NAMES = (
     "mode", "analysismode", "testmode", "method", "methodname", "application", "app",
@@ -1031,7 +1035,8 @@ def read_lab_assays(path: str | Path, lab_name: str | None = None) -> pd.DataFra
     """Read a laboratory assay certificate (.csv or .xlsx) into one row per sample.
 
     Columns: ``sample_id``, ``lab`` (``lab_name``, or detected from the file:
-    ALS, SGS, Intertek, ... or ''), then per element ``{El}_ppm``,
+    ALS, SGS, Intertek, ... or ''), ``batch`` when the sheet has a batch, job
+    or work-order column, then per element ``{El}_ppm``,
     ``{El}_flag`` ('' | '<DL' | '>UL') and ``{El}_dl_ppm``. Handles single-row
     headers ('Cu_ppm', 'Au ppb', 'Fe %', 'Au g/t') and multi-row headers
     (element row, then unit, detection-limit or method rows), preamble lines
@@ -1106,6 +1111,10 @@ def read_lab_assays(path: str | Path, lab_name: str | None = None) -> pd.DataFra
     if not element_cols:
         raise ValueError(f"{path.name}: no usable element columns found")
     out["lab"] = [lab] * len(data)
+    rows = layout.table.rows
+    b_col = _find_column(rows, layout.header_row, set(hdr) | {layout.id_col}, _BATCH_NAMES)
+    if b_col is not None:  # the batch / job / work order, when the sheet says
+        out["batch"] = [_cell_text(row[b_col]).strip() if b_col < len(row) else "" for _, row, _ in data]
     out.update(element_cols)
     df = pd.DataFrame(out)[filled_any].reset_index(drop=True)
     dup = df["sample_id"].duplicated()

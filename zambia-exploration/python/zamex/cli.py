@@ -56,13 +56,41 @@ def _print_qaqc(r: dict) -> None:
     for source, summ in r["summary"].items():
         parts = [f"{check} {s['n_passed']}/{s['n_checks']} passed" for check, s in summ.items() if s.get("n_checks")]
         print(f"  {source:16s} " + ("; ".join(parts) if parts else "nothing to check"))
+    for s in r.get("batch_series", []):
+        what = f"{s['source']} {s['crm']} {s['element']}"
+        if not s["flagged"]:
+            print(f"  {what:28s} {s['batches']} batches, no drift")
+        else:
+            last = s["latest"]
+            print(f"  {what:28s} {s['flagged']} of {s['batches']} batches flagged; latest {last['batch']}: "
+                  f"{last['mean_recovery_pct']} % ({last['note']})")
     print(f"  report {r['report']}")
+    if r.get("control_chart"):
+        print(f"  chart  {r['control_chart']}")
 
 
 def _print_anomalies(r: dict) -> None:
-    print(f"Soil {r['element']}: background {r['background_ppm']} ppm, threshold {r['threshold_ppm']} ppm "
-          f"(median + {r['k']} x robust spread); {r['anomalies']} anomalous, {r['barren']} barren of {r['usable']} "
-          f"usable samples ({r['excluded_contaminated']} excluded as contaminated)")
+    if "elements" in r:
+        print(f"Soil anomaly index ({', '.join(r['elements'])}: mean robust z, each against its ground type): "
+              f"threshold {r['threshold_index']} (median + {r['k']} x robust spread); {r['anomalies']} anomalous, "
+              f"{r['barren']} barren of {r['usable']} usable samples ({r['excluded_contaminated']} excluded as "
+              "contaminated)")
+    else:
+        print(f"Soil {r['element']}: background {r['background_ppm']} ppm, threshold {r['threshold_ppm']} ppm "
+              f"(median + {r['k']} x robust spread); {r['anomalies']} anomalous, {r['barren']} barren of "
+              f"{r['usable']} usable samples ({r['excluded_contaminated']} excluded as contaminated)")
+    ground = r.get("by_ground", [])
+    if r.get("group_by") and len(ground) > 1:
+        print(f"  by {r['group_by']}:")
+        for g in ground:
+            if "background_ppm" in g:
+                own = "" if g["own_statistics"] else " (too few samples: all ground)"
+                print(f"    {g['ground']:<14} {g['usable']:>4} samples, background {g['background_ppm']} ppm, "
+                      f"threshold {g['threshold_ppm']} ppm, {g['anomalies']} anomalous{own}")
+            else:
+                print(f"    {g['ground']:<14} {g['samples']:>4} samples, {g['anomalies']} anomalous")
+    for note in r.get("notes", []):
+        print(f"  note: {note}")
     print(r["by_target"].to_string(index=False))
     print(f"  map {r['map']}")
 
@@ -167,6 +195,16 @@ def main(argv: list[str] | None = None) -> int:
     si = add("s2-indices", "compute alteration indices from a Sentinel-2 GeoTIFF onto the grid")
     si.add_argument("--input", required=True, help="multi-band Sentinel-2 GeoTIFF (e.g. the GEE export)")
     si.add_argument("--out-dir", default="data/raw/satellite")
+    sr = add("report", "a two-page PDF per target: the case for it, and its follow-up (outputs/reports/)")
+    sr.add_argument("--targets", nargs="+", help="target IDs, e.g. T001 T004 (default: the best five)")
+    sr.add_argument("--top", type=int, default=5, help="without --targets: how many of the best targets")
+    sv = add("validate", "how well the model finds deposits it was not shown: each held out in turn, or later finds")
+    sv.add_argument("--by", choices=["deposit", "year"], default="deposit",
+                    help="deposit: leave each known deposit out in turn; year: train on discoveries up to --before")
+    sv.add_argument("--year-col", help="--by year: occurrence column with the discovery year (default: year_field)")
+    sv.add_argument("--before", type=int, help="--by year: train on discoveries up to this year, test on later ones")
+    sv.add_argument("--groups", type=int, default=20, help="--by deposit: at most this many runs (default 20)")
+    sv.add_argument("--bags", type=int, help="bagging rounds per run (default: model.n_bags)")
     add("catalog", "list what is in the data hub and where it came from")
     sf = add("ingest-flight", "add a zamex-gcs flight log to the hub's flights layer")
     sf.add_argument("--log", required=True, nargs="+", help="flight log CSV(s) written by zamex-gcs")
@@ -178,6 +216,14 @@ def main(argv: list[str] | None = None) -> int:
     sg.add_argument("--cell", type=float, default=5.0, help="cell size in metres (default 5)")
     sg.add_argument("--radius", type=float, help="search radius in metres (default 0.75 x line spacing)")
     sg.add_argument("--name", help="layer name (default drone_<value>_<file>)")
+    sg.add_argument("--diurnal", metavar="BASE_CSV", help="magnetics: base-station CSV (time + nT) to remove "
+                                                         "the daily drift")
+    sg.add_argument("--heading", action="store_true", help="magnetics: remove the level shift per flight direction")
+    sg.add_argument("--level", action="store_true", help="magnetics: level each flight line against its neighbours")
+    sg.add_argument("--rtp", action="store_true", help="magnetics: also write the grid reduced to the pole")
+    sg.add_argument("--inc", type=float, help="field inclination, degrees (default survey.mag_inclination_deg)")
+    sg.add_argument("--dec", type=float, help="field declination, degrees (default survey.mag_declination_deg)")
+    sg.add_argument("--time-col", help="survey time column (default: utc_s, time or timestamp)")
     sx = add("import-geosoft", "convert a Geosoft grid (.grd/.gxf), or grid XYZ line data, to GeoTIFF")
     sx.add_argument("--input", required=True, help="Geosoft .grd, .gxf or .xyz file")
     sx.add_argument("--info", action="store_true", help="only describe the file (projection, size, channels)")
@@ -206,6 +252,10 @@ def main(argv: list[str] | None = None) -> int:
     sq.add_argument("--blank-limit", type=float, default=20.0, help="max ppm in a blank (default 20)")
     sa = add("soil-anomalies", "soil anomalies, soil map, and model training layers")
     sa.add_argument("--element", help="element symbol (default: the model commodity)")
+    sa.add_argument("--pathfinders", help="elements to combine with it into one index, e.g. Co,As "
+                                          "(default: field.pathfinders; 'none' for the element alone)")
+    sa.add_argument("--group-by", help="form field giving the ground type, e.g. horizon (default: "
+                                       "field.anomaly_group_by; 'none' for one threshold everywhere)")
     sb = add("field-basemap", "offline basemap for the QField project: Sentinel-2 image + OpenStreetMap roads/rivers/places")
     sb.add_argument("--no-imagery", action="store_true", help="skip the Sentinel-2 image")
     sb.add_argument("--no-osm", action="store_true", help="skip OpenStreetMap features")
@@ -279,6 +329,27 @@ def main(argv: list[str] | None = None) -> int:
         for path in paths:
             print(path)
         print("Add these files under layers.rasters in the config, then run `zamex ingest`.")
+    elif args.cmd == "report":
+        from zamex.report import target_reports
+
+        for p in target_reports(cfg, args.targets, args.top):
+            print(f"  {p}")
+    elif args.cmd == "validate":
+        from zamex.model.validation import validate
+
+        r = validate(cfg, by=args.by, year_field=args.year_col, before=args.before, groups=args.groups,
+                     n_bags=args.bags)
+        cap = r["capture"]
+        pct = lambda v: "–" if v is None else f"{v:.0%}"  # noqa: E731
+        print(f"{r['method']}: {r['deposits']} deposits")
+        print(f"  in the top 5 / 10 / 20 % of the area: {pct(cap['top_5pct'])} / {pct(cap['top_10pct'])} / "
+              f"{pct(cap['top_20pct'])} (a random map: 5 / 10 / 20 %); median: top {r['median_top_pct']:.1f} %"
+              if r["deposits"] else "  no deposit could be ranked")
+        for d in r["by_deposit"][-5:][::-1] if r["deposits"] > 5 else []:
+            print(f"  hardest to find: {d['names'] or 'deposit ' + str(d['deposit'])}: top {d['top_pct']} %")
+        if r["note"]:
+            print(f"  note: {r['note']}")
+        print(f"  {cfg.path('outputs') / ('validation_' + r['by'] + '.csv')}")
     elif args.cmd == "catalog":
         from zamex.hub import Hub
 
@@ -296,10 +367,27 @@ def main(argv: list[str] | None = None) -> int:
         from zamex.drone import grid_drone_survey
 
         r = grid_drone_survey(cfg, args.input, args.value_col, args.lon_col, args.lat_col,
-                              args.cell, args.radius, args.name)
+                              args.cell, args.radius, args.name, diurnal=args.diurnal, heading=args.heading,
+                              level=args.level, rtp=args.rtp, inclination_deg=args.inc, declination_deg=args.dec,
+                              time_col=args.time_col)
+        c = r["corrections"]
+        if "diurnal" in c:
+            print(f"  diurnal: base station varied {c['diurnal']['range_nT']} nT; "
+                  f"{c['diurnal']['dropped_outside_base_record']} readings outside its record dropped")
+        if "lines" in c:
+            print(f"  {c['lines']} flight lines; {c['dropped_turns']} readings on turns dropped"
+                  + (f"; {c['lines_note']}" if "lines_note" in c else ""))
+        if "heading_nT" in c:
+            print("  heading: " + ", ".join(f"{d}-bound {s:+.2f} nT" for d, s in c["heading_nT"].items()))
+        if "levelling_nT" in c:
+            print(f"  levelling: lines moved by {c['levelling_nT']['median_abs']} nT typically, "
+                  f"{c['levelling_nT']['max_abs']} nT at most")
         print(f"{r['readings']} readings → {r['rows']} x {r['cols']} cells at {r['cell_m']:g} m "
               f"(radius {r['radius_m']:g} m, {r['coverage']:.0%} filled), range {r['min']:.2f} to {r['max']:.2f}")
         print(f"  raster {r['raster']}\n  map    {r['map']}")
+        if "rtp_raster" in r:
+            print(f"  reduced to the pole (I {r['inclination_deg']:g}°, D {r['declination_deg']:g}°): "
+                  f"{r['rtp_raster']}")
     elif args.cmd == "import-geosoft":
         _import_geosoft(cfg, args)
 
@@ -334,7 +422,10 @@ def main(argv: list[str] | None = None) -> int:
     elif args.cmd == "soil-anomalies":
         from zamex.field.workflow import soil_anomalies
 
-        _print_anomalies(soil_anomalies(cfg, args.element))
+        pf = None if args.pathfinders is None else [] if args.pathfinders.lower() == "none" else \
+            [p.strip() for p in args.pathfinders.split(",") if p.strip()]
+        gb = None if args.group_by is None else "" if args.group_by.lower() == "none" else args.group_by
+        _print_anomalies(soil_anomalies(cfg, args.element, pf, gb))
     elif args.cmd == "field-basemap":
         from zamex.field.basemap import build_basemap
 
