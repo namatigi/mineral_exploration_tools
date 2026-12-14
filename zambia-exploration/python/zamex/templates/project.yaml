@@ -70,6 +70,12 @@ satellite:
   export_scale_m: 20
   drive_folder: zamex
 
+features:                       # geology-aware inputs built from the layers above
+  ratios: [[k_pct, th_ppm]]       # K/Th: potassic alteration rather than potassium-rich rock
+  unit_contacts: {}               # e.g. {ore_shale: "ore shale"}: distance to that unit's contacts
+  fault_intersections: true       # distance to where faults cross
+  fault_bend_deg: 30              # distance to fault bends sharper than this; 0 = off
+
 model:
   commodity: Cu
   algorithm: random_forest       # or xgboost
@@ -100,6 +106,9 @@ field:                         # stage 2: soil sampling over targets
   gps_accuracy_max_m: 10
   location_tolerance_m: 30
   anomaly_mad_k: 2.0             # anomaly = median + 2 x robust spread (log10)
+  pathfinders: []                # e.g. [Co, As]: one anomaly index from the commodity and its pathfinders
+  anomaly_group_by: horizon      # form field giving the ground type; each type gets its own threshold ("" = one)
+  min_group_samples: 15          # a ground type with fewer samples uses the statistics of all ground
 
 survey:
   line_spacing_m: 50             # drone magnetics: 25–50 m; multispectral: set by image overlap
@@ -111,3 +120,5 @@ survey:
   target_margin_m: 100
   max_targets: 5
   max_altitude_m: 120            # ceiling reported for ZCAA Part 18; confirm with ZCAA
+  mag_inclination_deg:           # for drone magnetics reduced to the pole (grid-drone --rtp): the field's
+  mag_declination_deg:           #   inclination and declination here on the survey date (NOAA / BGS calculator)

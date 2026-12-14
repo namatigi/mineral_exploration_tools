@@ -5,6 +5,8 @@ Feature families:
   (``hgm`` horizontal gradient, ``tilt``, ``vdr``)
 * lithology one-hot bands (NaN where the map has no unit)
 * distance to any lithological contact and to the nearest fault (Rust EDT)
+* geology-aware inputs (``features:`` in the config): ratios of two grids (K/Th by default), distance to the
+  contacts of named units (e.g. the Ore Shale), and distance to fault intersections and fault bends
 """
 
 from __future__ import annotations
@@ -21,6 +23,7 @@ from zamex import kernels
 from zamex import progress
 from zamex.config import Config
 from zamex.features.derivatives import tilt_derivative, vertical_derivative
+from zamex.features.structure import fault_bends, fault_intersections
 from zamex.grid import Grid
 from zamex.hub import Hub
 from zamex.hub.ingest import VECTOR_PAD_M
@@ -82,6 +85,14 @@ def build_feature_stack(cfg: Config, hub: Hub | None = None) -> FeatureStack:
             add(f"{spec.name}_{d}", derivative_fns[d](arr))
         progress.advance(cfg.rasters.index(spec) + 1, len(cfg.rasters), "grids")
 
+    raw = {spec.name: layers[names.index(spec.name)] for spec in cfg.rasters}
+    for num, den in cfg.features.ratios:
+        if num in raw and den in raw:  # e.g. K/Th: potassic alteration, not just potassium-rich rock
+            with np.errstate(divide="ignore", invalid="ignore"):
+                ratio = raw[num] / raw[den]
+            ratio[~np.isfinite(ratio) | ~(raw[den] > 0)] = np.nan
+            add(f"{num}_over_{den}", ratio)
+
     # Vectors are rasterised on a padded grid so features near the edges
     # still see faults and contacts just outside the area.
     pad = int(math.ceil(VECTOR_PAD_M / res))
@@ -104,6 +115,15 @@ def build_feature_stack(cfg: Config, hub: Hub | None = None) -> FeatureStack:
         for unit, code in code_of.items():
             add(f"lith_{_slug(unit)}", np.where(mapped, (codes == code).astype(float), np.nan))
         add("dist_contact_m", crop(kernels.distance_transform(kernels.contacts(codes_p), res)))
+        for fname, pattern in cfg.features.unit_contacts.items():
+            rx = re.compile(pattern, re.IGNORECASE)
+            chosen = [code for unit, code in code_of.items() if rx.search(unit)]
+            if not chosen:
+                print(f"features: no map unit matches '{pattern}' (unit_contacts.{fname}); skipped")
+                continue
+            # 1 = the chosen units, 2 = any other mapped unit, 0 = unmapped (contacts() ignores 0)
+            two = np.where(codes_p == 0, 0, np.where(np.isin(codes_p, chosen), 1, 2)).astype(np.int32)
+            add(f"dist_{_slug(fname)}_contact_m", crop(kernels.distance_transform(kernels.contacts(two), res)))
 
     if cfg.faults:
         faults = hub.read_vector("faults")
@@ -113,6 +133,17 @@ def build_feature_stack(cfg: Config, hub: Hub | None = None) -> FeatureStack:
                 out_shape=pgrid.shape, transform=pgrid.transform, fill=0, all_touched=True, dtype="uint8",
             ).astype(bool)
             add("dist_fault_m", crop(kernels.distance_transform(fmask, res)))
+            sites = {}
+            if cfg.features.fault_intersections:
+                sites["dist_fault_intersection_m"] = fault_intersections(faults.geometry)
+            if cfg.features.fault_bend_deg > 0:
+                sites["dist_fault_bend_m"] = fault_bends(faults.geometry, cfg.features.fault_bend_deg, simplify_m=res)
+            for fname, points in sites.items():
+                if points:
+                    pmask = rasterize(((p, 1) for p in points), out_shape=pgrid.shape, transform=pgrid.transform,
+                                      fill=0, dtype="uint8").astype(bool)
+                    if pmask.any():
+                        add(fname, crop(kernels.distance_transform(pmask, res)))
 
     if not layers:
         raise ValueError("no features: add rasters, lithology or faults to the config")

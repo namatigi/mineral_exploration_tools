@@ -60,7 +60,7 @@ def test_window_runs_the_demo_and_shows_results(tmp_path, monkeypatch):
     app.setOrganizationName("zamex-test")
     cfg = proj.create_demo_project(tmp_path / "Demo")
     raw = proj.read_config(cfg)
-    raw["area"]["resolution_m"] = 1000
+    raw["area"]["resolution_m"] = 800  # coarse and quick, yet a few separate targets
     raw["model"].update({"n_bags": 2, "n_estimators": 20, "n_folds": 2})
     raw["survey"].update({"max_targets": 1, "line_spacing_m": 400})
     proj.write_config(cfg, raw)
@@ -93,6 +93,7 @@ def test_window_runs_the_demo_and_shows_results(tmp_path, monkeypatch):
     assert next_step(st) == ("Drone data", "import the flight logs after flying")
     assert win.pages["Start"].next_button.text() == "Open Drone data"
     _check_the_map(win, cfg, monkeypatch)
+    _check_validation(win, cfg, monkeypatch)
 
     # the run history: train again with one more bag, and both runs are listed, latest first
     runs = pros.runs.model().frame()
@@ -142,8 +143,23 @@ def _check_the_map(win, cfg, monkeypatch):
 
     pros._select(ids[0])  # as a click on the map does
     assert not pros.popup.isHidden() and pros.pop_title.text() == ids[0]
+    why = pros.pop_why.text()  # why it scores high: the inputs that raise its score most
+    expl = pd.read_csv(c.path("outputs") / "target_explanations.csv", dtype={"target_id": str})
+    top = expl[expl["target_id"] == ids[0]].nlargest(1, "contribution").iloc[0]
+    assert "Why it scores high" in why and top["label"] in why and f"+{top['contribution']:.2f}" in why
+    assert "main drivers" in pros.targets.model().frame().columns
+    assert pros.band_group.button(3).isEnabled() and pros.layer_boxes["sample_next"].isEnabled()
+    assert not pros.layer_boxes["sample_next"].isChecked() and "sample_next" in m.groups
+    pros.band_group.button(3).click()
+    assert m.band == "sample_next" and "sample next" in m.readout(p.x, p.y)
+    pros.band_group.button(0).click()
     row = pros.targets.selectionModel().selectedRows()[0].row()
     assert pros.targets.model().frame()["target_id"].iloc[row] == ids[0], "the table follows the map"
+    opened = []
+    monkeypatch.setattr(pages, "open_path", lambda path: opened.append(path))
+    pros.report_for(ids[0])
+    win.wait()
+    assert opened == [c.path("outputs") / "reports" / f"{ids[0]}.pdf"] and opened[0].exists()
     before = m.transform().m11()
     m.zoom_to_target(ids[0])
     assert m.transform().m11() > before
@@ -248,6 +264,34 @@ def test_window_survives_a_project_folder_it_may_not_read(tmp_path, monkeypatch)
 
 
 # ---- Sentinel-2 card (Project & data) and the Drone data page --------------------------------------------------
+def _check_validation(win, cfg, monkeypatch):
+    """Validate…: the dialog's options, a run, and the Validation tab."""
+    from zamex.app import pages
+
+    pros, c = win.pages["Prospectivity"], Config.load(cfg)
+    assert "Not validated yet" in pros.val_summary.text() and pros.lists.tabText(2) == "Validation"
+    years = pages._discovery_years(c)
+    assert len(years) > 10 and min(years) >= 1925, "the demo's occurrences carry discovery years"
+    dlg = pages.ValidateDialog(pros, 2, years)
+    assert dlg.args() == ["--by", "deposit", "--bags", "2", "--groups", "20"]
+    dlg.method.setCurrentIndex(1)
+    dlg.before.setValue(1990)
+    assert dlg.args() == ["--by", "year", "--bags", "2", "--before", "1990"] and "later find" in dlg.hint.text()
+    assert not pages.ValidateDialog(pros, 2, []).method.model().item(1).isEnabled(), "no years: by deposit only"
+
+    shown = []
+    monkeypatch.setattr(pages.ValidateDialog, "exec", lambda self: shown.append(self.args()) or 1)
+    pros.validate()
+    win.wait()
+    assert shown == [["--by", "deposit", "--bags", "2", "--groups", "20"]]
+    assert (c.path("outputs") / "validation_deposit.json").exists(), win.console.toPlainText()[-2000:]
+    win.refresh_all()
+    assert pros.lists.currentIndex() == 2 and pros.lists.tabText(2).startswith("Validation (")
+    assert "each known deposit left out in turn" in pros.val_summary.text().lower()
+    frame = pros.val_table.model().frame()
+    assert len(frame) > 0 and "top % of area" in frame.columns
+
+
 def _window(cfg):
     from PySide6.QtWidgets import QApplication
 
@@ -396,6 +440,12 @@ def test_drone_data_page_imports_flights_and_grids_a_survey(tmp_path):
     dlg = GridSurveyDialog(page, survey, c.survey.line_spacing_m)
     assert dlg.options() == {"value_col": "mag_nT", "lon_col": "longitude", "lat_col": "latitude", "cell_m": 5.0,
                              "radius_m": None, "name": None}
+    m = dlg.mag_options()  # a magnetometer column: heading and levelling are offered ticked
+    assert m["heading"] and m["level"] and not m["rtp"] and m["diurnal"] is None and m["inc"] is None
+    dlg.rtp.setChecked(True)
+    dlg.inc.setValue(-50)
+    dlg.dec.setValue(-5)
+    assert dlg.inc.isEnabled() and dlg.mag_options()["inc"] == -50 and dlg.mag_options()["dec"] == -5
     page.grid_survey(survey, **{**dlg.options(), "cell_m": 10.0})
     win.wait()
     assert "done" in win.console.toPlainText().splitlines()[-1], win.console.toPlainText()[-1500:]
@@ -627,11 +677,43 @@ def test_inline_qaqc(tmp_path):
     st = win.step_status["Geochemistry"]
     assert st.state == "attention" and st.count == 22 and win.nav.items["Geochemistry"][2].text() == "22"
 
+    assert page.geo_tabs.tabText(2) == "Batches" and "two or more batches" in page.batch_text.text()
+
     saved["summary"], saved["failures"] = {"lab": {"crm": counts(24, 24)}}, []
     (qa / "qaqc_summary.json").write_text(json.dumps(saved))
     win.refresh_all()
     assert page.geo_tabs.tabText(0) == "QA/QC ✓" and page.qa_failures.isHidden()
     assert win.step_status["Geochemistry"].lines[-1] == "QA/QC: all 24 checks passed"
+
+    # batch by batch: a lab creeping up is an alert; raw pXRF reading high every day is expected, not one
+    from zamex.field.qaqc import crm_control_chart
+
+    batches = pd.DataFrame({"crm": "OREAS 501d", "element": "Cu", "batch": [f"J{i}" for i in range(1, 7)],
+                            "date": "", "n": 2, "mean_recovery_pct": [100, 102, 105, 108, 112, 116],
+                            "status": ["ok"] * 4 + ["trend", "drift"], "note": ""})
+    saved["batch_series"] = [
+        {"source": "lab", "crm": "OREAS 501d", "element": "Cu", "batches": 6, "flagged": 2, "status": "drift",
+         "latest": {"batch": "J6", "mean_recovery_pct": 116.0, "note": "2 batches in a row more than 10 % high"}},
+        {"source": "pxrf_raw", "crm": "OREAS 501d", "element": "Cu", "batches": 9, "flagged": 9, "status": "outside",
+         "latest": {"batch": "2026-07-09", "mean_recovery_pct": 130.0, "note": "outside ±20 %"}},
+        {"source": "pxrf_calibrated", "crm": "OREAS 501d", "element": "Cu", "batches": 9, "flagged": 0,
+         "status": "ok", "latest": None}]
+    saved["control_chart"] = crm_control_chart(qa / "crm_control.png", {"lab": batches}).name
+    (qa / "qaqc_summary.json").write_text(json.dumps(saved))
+    win.refresh_all()
+    assert page.geo_tabs.tabText(2) == "Batches (1 alert)", "raw pXRF doesn't count"
+    text = page.batch_text.text()
+    assert "lab, OREAS 501d Cu" in text and "J6 reads 116.0 %" in text and "1 other CRM series steady" in text
+    assert page.batch_chart._pix is not None
+
+    # anomaly options: saved to the project
+    page.pathfinders.setText("co; as")
+    page.pathfinders.editingFinished.emit()
+    page.by_ground.setChecked(False)
+    assert Config.load(cfg).field.pathfinders == ["Co", "As"] and Config.load(cfg).field.anomaly_group_by == ""
+    page.by_ground.setChecked(True)
+    assert Config.load(cfg).field.anomaly_group_by == "horizon" and "ground type from ‘horizon’" in \
+        page.anomaly_note.text()
 
 
 def test_project_switcher(tmp_path):
