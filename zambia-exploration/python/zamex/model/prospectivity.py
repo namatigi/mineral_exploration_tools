@@ -28,7 +28,7 @@ from zamex.config import Config, ModelSettings
 from zamex.features import FeatureStack
 from zamex.hub import Hub
 from zamex.model.history import previous_report, record_run
-from zamex.model.labels import positive_mask
+from zamex.model.labels import cluster_positive_mask, positive_mask
 from zamex.model.spatial_cv import assign_folds, block_ids
 from zamex.model.targets import extract_targets
 from zamex.plots import quicklook
@@ -158,9 +158,10 @@ def run_model(cfg: Config, stack: FeatureStack | None = None, hub: Hub | None = 
     pos2d = positive_mask(occ, grid, ms.positive_buffer_m)
     n_occ_pos = int(pos2d.sum())
     # Stage-2 feedback: soil anomalies as extra positives, soil-tested background as reliable negatives.
+    # Each anomaly cluster counts as one occurrence, not every sample in it (see cluster_positive_mask).
     for name in ms.extra_positive_layers:
         if hub.has_vector(name) and len(layer := hub.read_vector(name)):
-            pos2d |= positive_mask(layer, grid, ms.positive_buffer_m)
+            pos2d |= cluster_positive_mask(layer, grid, ms.positive_buffer_m)
     rel2d = np.zeros(grid.shape, dtype=bool)
     for name in ms.reliable_negative_layers:
         if hub.has_vector(name) and len(layer := hub.read_vector(name)):

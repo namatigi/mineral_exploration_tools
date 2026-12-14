@@ -290,7 +290,7 @@ The environment path must contain no spaces, which is why it lives in `~/.zamex`
 `qaqc` also writes `qaqc_summary.json` next to the report: the counts, the criteria and every failed check, which zamex Desktop shows on the Geochemistry page.
 
 **Anomalies and the model.** The soil map uses the Rust IDW gridding. The anomaly threshold is median + k × MAD (median absolute deviation) on log10 values, so a few very high values can't inflate the background. The results go to two hub layers:
-- **`soil_anomalies`:** add it to `model.extra_positive_layers` and retrain (`zamex train`) to teach the model what was found on the ground. In zamex Desktop, tick **Learn from soil anomalies** on the Prospectivity page and train again.
+- **`soil_anomalies`:** add it to `model.extra_positive_layers` and retrain (`zamex train`) to teach the model what was found on the ground. In zamex Desktop, tick **Learn from soil anomalies** on the Prospectivity page and train again. Each cluster of anomalous samples counts as one more occurrence, placed under its strongest samples. Labelling every anomalous sample made one well-sampled target outweigh the known occurrences, and the model then ranked unseen deposits lower.
 - **`soil_barren`:** background sites with no anomaly nearby. They can be used as `model.reliable_negative_layers`, but only with care: a quiet surface doesn't rule out a deposit under deep cover, as in much of the Copperbelt, so this is off by default.
 
 ## Stage 3: flying the plans with `zamex-gcs`

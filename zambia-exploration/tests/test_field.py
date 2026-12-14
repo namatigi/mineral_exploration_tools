@@ -170,6 +170,35 @@ def test_anomaly_statistics_are_robust():
     assert not out["barren"][out["anomaly"]].any()
 
 
+def test_soil_anomaly_clusters_count_as_one_occurrence_each():
+    """Hundreds of samples on one soil halo must not flood the model's positives (it then ranked unseen deposits
+    lower): each cluster counts as one occurrence, under its strongest samples; scattered points are unchanged."""
+    from rasterio.transform import from_origin
+    from zamex.grid import Grid
+    from zamex.model.labels import cluster_positive_mask, positive_mask
+
+    grid = Grid("EPSG:32735", from_origin(500_000, 8_600_000, 200, 200), 60, 60)
+    src = (506_100.0, 8_593_900.0)  # a cell centre
+    dx, dy = np.meshgrid(np.arange(-600, 601, 25.0), np.arange(-600, 601, 100.0))  # 25 m stations, 100 m lines
+    halo = np.hypot(dx, dy) <= 600
+    z = 2 + 4 * np.exp(-(dx[halo] ** 2 + dy[halo] ** 2) / 400**2) + np.random.default_rng(1).normal(0, 0.2, halo.sum())
+    lone = (509_100.0, 8_591_100.0)  # one weak anomaly on its own, 4 km away
+    anomalies = gpd.GeoDataFrame({"robust_z": np.r_[z, 2.1]},
+                                 geometry=gpd.points_from_xy(np.r_[src[0] + dx[halo], lone[0]],
+                                                             np.r_[src[1] + dy[halo], lone[1]]), crs=grid.crs)
+
+    def at(*xy):
+        return gpd.GeoDataFrame(geometry=gpd.points_from_xy(*zip(*xy)), crs=grid.crs)
+
+    one = positive_mask(at(src), grid, 300).sum()
+    assert positive_mask(anomalies, grid, 300).sum() > 5 * one  # every sample buffered: the old flood
+    clustered = cluster_positive_mask(anomalies, grid, 300)
+    assert clustered.sum() == 2 * one
+    assert (clustered & positive_mask(at(src), grid, 0)).any() and (clustered & positive_mask(at(lone), grid, 0)).any()
+    scattered = at((501_100, 8_599_100), (505_100, 8_595_100), (511_100, 8_589_100))  # e.g. occurrences added by hand
+    assert (cluster_positive_mask(scattered, grid, 300) == positive_mask(scattered, grid, 300)).all()
+
+
 def test_full_season_and_model_feedback(season):
     """pXRF + lab → calibration → QA/QC → anomalies → retrain with soil positives."""
     from zamex.field.workflow import calibrate_pxrf, ingest_lab, ingest_pxrf, run_qaqc, soil_anomalies
@@ -208,3 +237,11 @@ def test_full_season_and_model_feedback(season):
     fed = run_model(cfg)
     assert fed["positive_cells"] > base["positive_cells"]
     assert fed["reliable_negative_cells"] > 0
+    # ... with each anomaly cluster adding no more than one occurrence's worth of positive cells
+    from zamex.model.labels import cluster_centres, positive_mask
+
+    soil, grid, buffer_m = Hub(cfg).read_vector("soil_anomalies"), cfg.grid(), cfg.model.positive_buffer_m
+    per_point = positive_mask(soil.iloc[:1], grid, buffer_m).sum()
+    clusters = cluster_centres(soil, grid, buffer_m)
+    assert len(clusters) < len(soil)
+    assert fed["positive_cells"] - base["positive_cells"] <= len(clusters) * per_point
