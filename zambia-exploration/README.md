@@ -120,14 +120,7 @@ cargo test --workspace --exclude zamex-py   # Rust tests, including flights agai
 
 ## Using real Zambian data
 
-1. **Get the data** and place it at the paths in `config/pilot_area.yaml`, or edit the paths:
-
-   | Layer | Source |
-   |---|---|
-   | Geological map (units, faults) | Geological Survey Department (GSD) Digital Store; national 1:1M map shapefile; 1:100k sheets on request |
-   | Mineral occurrences | GSD occurrence records and legacy exploration reports (1920s onward), as a CSV with lon/lat and a free-text `commodity` column |
-   | Magnetics, radiometrics (K, Th), gravity | GSD national high-resolution airborne survey, as releases happen; First Quantum's Copperbelt survey is lodged with the GSD |
-   | Sentinel-2 indices | `zamex s2-export`, then `zamex s2-indices --input <download>.tif` |
+1. **Get the data** (where each layer comes from: [Getting the data](#getting-the-data) below) and place it at the paths in `config/pilot_area.yaml`, or edit the paths.
 
    Check each dataset's licence and record it in the config. The `source` and `licence` fields end up in the hub catalog. If the occurrence list has a discovery year, name its column with `year_field:` so that `zamex validate --by year` can use it.
 
@@ -149,6 +142,34 @@ cargo test --workspace --exclude zamex-py   # Rust tests, including flights agai
    Or run `zamex run` to do ingest, features, train and plan-missions in one go.
 
 4. **Earth Engine setup** (once): `uv pip install --python .venv/bin/python -e ".[gee]"`, then `earthengine authenticate`, then set `satellite.gee_project` in the config.
+
+### Getting the data
+
+Status as of December 2026. Access terms change, so check with the Geological Survey Department (GSD) before relying on this.
+
+**Model layers**
+
+| Layer | Source | Availability |
+|---|---|---|
+| Geological map (units, faults) | GSD Digital Store (launched September 2025 with KoBold Metals and Smart Zambia). The national 1:1M map covers the whole country and 1:250k sheets cover the Copperbelt. 1:100k sheets come from the GSD on request | Available. About 156 of the roughly 260 1:100k sheets have been published (1957–2015). Most of the Kalahari-covered west has no 1:100k sheet |
+| Mineral occurrences | GSD occurrence records and legacy exploration reports (1920s onward) in the Digital Store. The ZCCM-IH archives were digitised with KoBold Metals: ask ZCCM-IH about access. Compile them into a CSV with lon/lat and a free-text `commodity` column | Available. Compiling the CSV is manual work |
+| Airborne geophysics, Copperbelt | First Quantum's Copperbelt survey, handed to the GSD in January 2025 | Available from the GSD to holders of mining rights |
+| Airborne geophysics, national | GSD national high-resolution survey, flown by Xcalibur Smart Mapping | **Not yet released.** About 98% flown by late 2026, with results expected in 2027. Access terms are unresolved: some reports say investors will buy the data for a fee, others that it will stay classified |
+| Airborne geophysics, 1970s | GSD national survey from the early 1970s | Available from the GSD, but its lines are 0.8–5 km apart and much of it is analogue: regional use only |
+| Magnetics, gravity (global) | EMAG2 magnetics and WGM2012 gravity grids | Free, but the cells are about 2 arc-minutes (~3.7 km): regional context only, not a stand-in on the 100 m model grid |
+| Sentinel-2 indices | `zamex s2-export`, then `zamex s2-indices --input <download>.tif` | Free (Copernicus) |
+
+Ask the GSD which channels (magnetics, radiometrics (K, Th), gravity) each airborne survey includes and in what format. Geosoft deliveries are covered [below](#geosoft-oasis-montaj-survey-data). The survey status comes from news reports: [results expected in 2027](https://diggers.news/local/2026/11/27/aerial-geophysical-survey-results-will-be-ready-in-2027-kapala/), [data to stay classified](https://zambianbusinesstimes.com/who-owns-zambias-mineral-wealth-govt-classifies-survey-data-as-project-nears-completion/), [Copperbelt survey handed over](https://www.miningweekly.com/article/first-quantum-hands-over-aerial-geological-survey-of-copperbelt-to-zambian-govt-2025-01-29).
+
+**Other sources worth checking** (not model layers yet)
+
+- **Mining licences:** the public licence map at <https://portals.landfolio.com/Zambia/> needs no login. Applications go through <https://portal.miningcadastre.com>. Check targets against current licences before planning drone or field work. The system was offline for a while in mid-2025.
+- **GSD public GIS data portal:** <https://ngdr.gsb.gov.zm> serves spatial mining data. Its contents have not been checked against zamex.
+- **National geoportal (ZNSDI):** [launched in June 2026](https://spaceinafrica.com/2026/06/18/zambia-launches-national-spatial-data-infrastructure-policy-and-geoportal-built-on-open-source-software/) by the Smart Zambia Institute for general national spatial data.
+- **Regional geochemistry:** the national low-density stream-sediment survey at 1:1M, by the GSD with the China Geological Survey ([example study](https://www.frontiersin.org/articles/10.3389/feart.2024.1454929/full)). Ask the GSD for the data. Some 1960s reconnaissance stream-sediment maps are catalogued by the [Royal Museum for Central Africa](https://geocatalogue.africamuseum.be/geonetwork/srv/api/records/BE-RMCA-EARTHS-001078).
+- **Groundwater** (water supply, site water balance): the BGS [national hydrogeology map](https://earthwise.bgs.ac.uk/index.php/Hydrogeology_of_Zambia), downloadable as a shapefile. The BGR and WARMA groundwater programme made [hydrogeological maps](https://gdk.gdi-de.org/geonetwork/srv/api/records/27685FF5-50F6-4444-A671-74C4BA2CE9AC) at 1:75k to 1:250k, mainly for Southern and Lusaka provinces.
+- **Elevation:** SRTM or Copernicus GLO-30 (30 m, free).
+- **ASTER:** its shortwave-infrared bands separate clay and carbonate alteration better than Sentinel-2. That detector failed in 2008, so only 2000–2008 scenes have them. Free from NASA Earthdata.
 
 ### Geosoft (Oasis montaj) survey data
 
