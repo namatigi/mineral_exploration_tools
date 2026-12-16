@@ -6,4 +6,4 @@ handles heavy raster kernels and drone survey geometry; call it through
 ``zamex.kernels``.
 """
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"

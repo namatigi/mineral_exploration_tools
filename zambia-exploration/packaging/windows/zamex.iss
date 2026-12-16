@@ -1,6 +1,6 @@
 ; Inno Setup script for zamex Desktop (Windows x64).
 ; Built by .github/workflows/windows-installer.yml on a Windows runner:
-;   ISCC.exe /DAppVersion=0.1.0 packaging\windows\zamex.iss
+;   ISCC.exe /DAppVersion=0.2.0 packaging\windows\zamex.iss
 ; Input: the PyInstaller onedir build in packaging\dist\zamex-desktop\
 ; Output: packaging\dist\zamex-Desktop-<version>-Windows-x64-setup.exe
 ;
@@ -8,7 +8,7 @@
 ; company laptops); an administrator can still choose "install for all users".
 
 #ifndef AppVersion
-  #define AppVersion "0.1.0"
+  #define AppVersion "0.2.0"
 #endif
 #define AppName "zamex Desktop"
 #define AppExe "zamex-desktop.exe"
