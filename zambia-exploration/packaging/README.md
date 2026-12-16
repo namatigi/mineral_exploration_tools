@@ -99,10 +99,10 @@ with a Start-menu entry, install Inno Setup 6 and compile a script along these l
 ```ini
 [Setup]
 AppName=zamex Desktop
-AppVersion=0.1.0
+AppVersion=0.2.0
 DefaultDirName={autopf}\zamex Desktop
 DefaultGroupName=zamex Desktop
-OutputBaseFilename=zamex-Desktop-0.1.0-Windows-x86_64-setup
+OutputBaseFilename=zamex-Desktop-0.2.0-Windows-x86_64-setup
 SetupIconFile=icon\zamex.ico
 ArchitecturesInstallIn64BitMode=x64compatible
 Compression=lzma2
