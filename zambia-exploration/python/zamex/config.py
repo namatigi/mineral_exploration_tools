@@ -53,6 +53,7 @@ class LayerSpec:
     derivatives: list[str] = dc.field(default_factory=list)  # hgm, tilt, vdr
     source: str = ""
     licence: str = ""
+    year_field: str | None = None  # occurrences: discovery year, for `zamex validate --by year`
 
     @classmethod
     def from_dict(cls, d: dict, default_name: str | None = None) -> "LayerSpec":
@@ -77,12 +78,28 @@ class ModelSettings:
     n_folds: int = 5
     target_top_pct: float = 5.0  # area share flagged as targets
     min_target_cells: int = 4
+    sample_suggestions: int = 20  # sites where new samples would teach the model most (sample_next.gpkg)
+    sample_spacing_m: float = 1000.0  # at least this far apart
     random_state: int = 42
     #: Hub point layers added as positives (e.g. "soil_anomalies" from stage 2).
     extra_positive_layers: list[str] = dc.field(default_factory=list)
     #: Hub point layers whose cells are known barren (e.g. "soil_barren"); always
     #: used as negatives in every bag instead of being left unlabeled.
     reliable_negative_layers: list[str] = dc.field(default_factory=list)
+
+
+@dc.dataclass
+class FeatureSettings:
+    """Geology-aware inputs derived from the layers (zamex.features)."""
+
+    #: Ratios of two grids, [numerator, denominator] by layer name; e.g. K/Th, which picks out potassic alteration
+    #: where potassium alone also maps granites. Skipped when either grid is not in the project.
+    ratios: list[list[str]] = dc.field(default_factory=lambda: [["k_pct", "th_ppm"]])
+    #: Distance to the contacts of particular map units: feature name → pattern matched (case ignored) against
+    #: the unit names, e.g. {ore_shale: "ore shale"} gives dist_ore_shale_contact_m.
+    unit_contacts: dict[str, str] = dc.field(default_factory=dict)
+    fault_intersections: bool = True  # distance to where faults cross (dist_fault_intersection_m)
+    fault_bend_deg: float = 30.0  # distance to bends sharper than this (dist_fault_bend_m); 0 = off
 
 
 @dc.dataclass
@@ -107,6 +124,11 @@ class FieldSettings:
     location_tolerance_m: float = 30.0
     element: str = ""  # anomaly element; blank = the model commodity
     anomaly_mad_k: float = 2.0  # anomaly threshold: median + k x MAD of log10 values
+    #: Pathfinder elements combined with the main element into one anomaly index, e.g. [Co, As] for copper;
+    #: empty = the main element alone. Elements without results yet are left out (with a note).
+    pathfinders: list[str] = dc.field(default_factory=list)
+    anomaly_group_by: str = "horizon"  # form field giving the ground type; "" = one threshold for all ground
+    min_group_samples: int = 15  # ground types with fewer usable samples use the statistics of all samples
     grid_cell_m: float = 25.0
 
 
@@ -126,6 +148,10 @@ class SurveySettings:
     max_range_m: float = 1000.0  # furthest from launch (line of sight); zamex-gcs --max-range
     prefer_new_targets: bool = True  # plan targets without known occurrences first
     max_altitude_m: float = 120.0  # regulatory ceiling reported for ZCAA Part 18; verify
+    #: The Earth's field over the area at the survey date, for reduction to the pole of drone magnetics
+    #: (zamex grid-drone --rtp). From the NOAA or BGS magnetic field calculators; blank = not set.
+    mag_inclination_deg: float | None = None
+    mag_declination_deg: float | None = None
 
 
 @dc.dataclass
@@ -146,6 +172,7 @@ class Config:
     model: ModelSettings
     survey: SurveySettings
     field: FieldSettings
+    features: FeatureSettings = dc.field(default_factory=FeatureSettings)
     postgis_url: str | None = None
 
     @classmethod
@@ -198,6 +225,7 @@ class Config:
             model=_from_dict(ModelSettings, raw.get("model", {}), "model"),
             survey=_from_dict(SurveySettings, raw.get("survey", {}), "survey"),
             field=_from_dict(FieldSettings, raw.get("field", {}), "field"),
+            features=_from_dict(FeatureSettings, raw.get("features") or {}, "features"),
             postgis_url=hub.get("postgis_url"),
         )
 

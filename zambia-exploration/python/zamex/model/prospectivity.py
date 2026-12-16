@@ -15,10 +15,11 @@ the top 5/10/20 % of the area. A random map would score 5/10/20 %.
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 import pandas as pd
+from rasterio.features import rasterize
 from scipy.stats import rankdata
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.metrics import roc_auc_score
@@ -27,8 +28,10 @@ from zamex import progress
 from zamex.config import Config, ModelSettings
 from zamex.features import FeatureStack
 from zamex.hub import Hub
+from zamex.model.explain import drivers_text, explain_targets
 from zamex.model.history import previous_report, record_run
 from zamex.model.labels import cluster_positive_mask, positive_mask
+from zamex.model.sampling import sampling_value, suggest_sites, target_line
 from zamex.model.spatial_cv import assign_folds, block_ids
 from zamex.model.targets import extract_targets
 from zamex.plots import quicklook
@@ -39,11 +42,14 @@ MIN_VALID_FRACTION = 0.5
 CAPTURE_LEVELS = (5, 10, 20)
 
 
+EXPLAIN_MODELS = 8  # final-model bags kept to explain the targets (memory: a few MB each)
+
 @dataclass
 class PUResult:
     score: np.ndarray
     std: np.ndarray
     importance: np.ndarray
+    models: list = field(default_factory=list)  # the first few fitted models, when asked for (explanations)
 
 
 def make_classifier(ms: ModelSettings, seed: int):
@@ -66,7 +72,7 @@ def make_classifier(ms: ModelSettings, seed: int):
 
 
 def pu_bagging(X: np.ndarray, y: np.ndarray, ms: ModelSettings, rng: np.random.Generator,
-               X_pred: np.ndarray | None = None, reliable: np.ndarray | None = None) -> PUResult:
+               X_pred: np.ndarray | None = None, reliable: np.ndarray | None = None, keep: int = 0) -> PUResult:
     """Score ``X_pred`` (default: ``X`` itself, out-of-bag for sampled cells).
 
     ``reliable`` marks cells known to be barren (e.g. soil-tested background).
@@ -85,6 +91,7 @@ def pu_bagging(X: np.ndarray, y: np.ndarray, ms: ModelSettings, rng: np.random.G
     sums, sq, cnt, all_sums = np.zeros(n), np.zeros(n), np.zeros(n), np.zeros(n)
     importances = []
     labels = np.r_[np.ones(len(pos), dtype=int), np.zeros(len(rel) + k, dtype=int)]
+    kept: list = []
     for _ in range(ms.n_bags):
         sample = rng.choice(unl, size=k, replace=False)
         clf = make_classifier(ms, int(rng.integers(2**31 - 1)))
@@ -98,11 +105,13 @@ def pu_bagging(X: np.ndarray, y: np.ndarray, ms: ModelSettings, rng: np.random.G
         cnt[use] += 1
         all_sums += p
         importances.append(getattr(clf, "feature_importances_", np.full(X.shape[1], np.nan)))
+        if len(kept) < keep:
+            kept.append(clf)
         progress.advance(len(importances), ms.n_bags, "bagging rounds")
     safe = np.maximum(cnt, 1)
     mean = np.where(cnt > 0, sums / safe, all_sums / ms.n_bags)
     var = np.where(cnt > 1, sq / safe - (sums / safe) ** 2, 0.0)
-    return PUResult(mean, np.sqrt(np.clip(var, 0.0, None)), np.nanmean(importances, axis=0))
+    return PUResult(mean, np.sqrt(np.clip(var, 0.0, None)), np.nanmean(importances, axis=0), kept)
 
 
 def percentile_rank(score: np.ndarray) -> np.ndarray:
@@ -119,7 +128,7 @@ def cross_validate(X: np.ndarray, y: np.ndarray, folds: np.ndarray, ms: ModelSet
         if y[tr].sum() == 0 or y[te].sum() == 0 or (y[te] == 0).sum() == 0:
             per_fold.append({"fold": f, "skipped": "fold lacks positives or unlabeled cells"})
             continue
-        with progress.stage(f"cross-validation fold {f + 1} of {ms.n_folds}", f + 1, ms.n_folds + 1):
+        with progress.stage(f"cross-validation fold {f + 1} of {ms.n_folds}", f + 1, ms.n_folds + 2):
             res = pu_bagging(X[tr], y[tr], ms, rng, X_pred=X[te],
                              reliable=None if reliable is None else reliable[tr])
         ranks[te] = percentile_rank(res.score)
@@ -175,8 +184,8 @@ def run_model(cfg: Config, stack: FeatureStack | None = None, hub: Hub | None = 
 
     folds = assign_folds(block_ids(grid, ms.block_size_m).ravel()[valid], y, ms.n_folds, rng)
     cv = cross_validate(X, y, folds, ms, rng, reliable)
-    with progress.stage("final model", ms.n_folds + 1, ms.n_folds + 1):
-        final = pu_bagging(X, y, ms, rng, reliable=reliable)
+    with progress.stage("final model", ms.n_folds + 1, ms.n_folds + 2):
+        final = pu_bagging(X, y, ms, rng, reliable=reliable, keep=EXPLAIN_MODELS)
 
     def to_map(v: np.ndarray) -> np.ndarray:
         m = np.full(grid.height * grid.width, np.nan)
@@ -185,12 +194,36 @@ def run_model(cfg: Config, stack: FeatureStack | None = None, hub: Hub | None = 
 
     score_map, std_map = to_map(final.score), to_map(final.std)
     rank_map = to_map(percentile_rank(final.score))
+    # Where new samples would teach the model most (model.sampling): near the target line, and uncertain.
+    line = target_line(final.score, ms.target_top_pct)
+    sample_map = sampling_value(score_map, std_map, line)
     prosp_path = write_raster(
-        out_dir / "prospectivity.tif", grid, np.stack([score_map, std_map, rank_map]),
-        ["score", "uncertainty_std", "percentile_rank"],
+        out_dir / "prospectivity.tif", grid, np.stack([score_map, std_map, rank_map, sample_map]),
+        ["score", "uncertainty_std", "percentile_rank", "sample_next"],
     )
 
     targets = extract_targets(rank_map, score_map, std_map, grid, ms.target_top_pct, ms.min_target_cells, occ)
+    # Why each target scores high (model.explain): its inputs set to the area's typical value, one at a time.
+    explanations = pd.DataFrame(columns=["target_id", "feature", "label", "contribution", "target_value",
+                                         "area_percentile", "unit"])
+    if len(targets):
+        with progress.stage("explaining the targets", ms.n_folds + 2, ms.n_folds + 2):
+            codes = rasterize(((g, i + 1) for i, g in enumerate(targets.geometry)), out_shape=grid.shape,
+                              transform=grid.transform, fill=0, dtype="int32").ravel()[valid]
+            members = {tid: np.flatnonzero(codes == i + 1) for i, tid in enumerate(targets["target_id"])}
+            explanations = explain_targets(final.models, X, stack.names, members)
+        targets["drivers"] = [drivers_text(explanations, t) for t in targets["target_id"]]
+    sampled = np.zeros(grid.shape, dtype=bool)  # ground already soil-sampled tells the model nothing new
+    if hub.has_vector("soil_samples") and len(soil := hub.read_vector("soil_samples")):
+        sampled = positive_mask(soil, grid, cfg.field.line_spacing_m)
+    suggestions = suggest_sites(sample_map, score_map, std_map, grid, line, ms.sample_suggestions,
+                                max(ms.sample_spacing_m, 3 * grid.res), exclude=pos2d | sampled, targets=targets)
+    suggestions_path = out_dir / "sample_next.gpkg"
+    suggestions_path.unlink(missing_ok=True)
+    if len(suggestions):
+        suggestions.to_file(suggestions_path, layer="sample_next", driver="GPKG")
+    explanations_path = out_dir / "target_explanations.csv"
+    explanations.to_csv(explanations_path, index=False)
     targets_path = out_dir / "targets.gpkg"
     targets_path.unlink(missing_ok=True)
     if len(targets):
@@ -228,7 +261,10 @@ def run_model(cfg: Config, stack: FeatureStack | None = None, hub: Hub | None = 
         "outputs": {
             "prospectivity": str(prosp_path), "targets": str(targets_path) if len(targets) else None,
             "feature_importance": str(out_dir / "feature_importance.csv"), "map": str(png),
+            "explanations": str(explanations_path),
+            "sample_next": str(suggestions_path) if len(suggestions) else None,
         },
+        "target_line": round(line, 4),
     }
     report["run"] = record_run(out_dir, report, previous)  # model_runs.jsonl: every run, for comparing them
     (out_dir / "model_report.json").write_text(json.dumps(report, indent=2))

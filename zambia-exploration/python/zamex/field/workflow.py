@@ -110,6 +110,27 @@ def _as_ppm(df: pd.DataFrame, use_calibrated: bool) -> pd.DataFrame:
     return out
 
 
+def _batches(hub: Hub) -> dict[str, tuple[dict, list, dict]]:
+    """How the results were grouped when analysed: lab results by batch (the certificate's batch or job column,
+    else the file they came in), pXRF results by the day they were read. Per source: (batch of each sample,
+    batches in order, date of each batch)."""
+    out = {}
+    if hub.has_table("lab_assays"):
+        lab = hub.read_table("lab_assays")
+        given = lab["batch"].fillna("").astype(str).str.strip() if "batch" in lab.columns else None
+        file = lab["source_file"].fillna("").astype(str).map(lambda f: Path(f).stem) if "source_file" in lab \
+            else pd.Series("", index=lab.index)
+        batch = given.where(given != "", file) if given is not None else file
+        out["lab"] = (dict(zip(lab["sample_id"], batch)), list(dict.fromkeys(b for b in batch if b)), {})
+    if hub.has_table("pxrf_samples"):
+        px = hub.read_table("pxrf_samples")
+        if "first_timestamp" in px.columns:
+            day = pd.to_datetime(px["first_timestamp"], errors="coerce").dt.strftime("%Y-%m-%d").fillna("")
+            days = sorted(d for d in set(day) if d)
+            out["pxrf"] = (dict(zip(px["sample_id"], day)), days, {d: d for d in days})
+    return out
+
+
 def run_qaqc(cfg: Config, crm_values_path, blank_limit_ppm: float = 20.0) -> dict:
     """CRM recovery, blanks and field duplicates for pXRF (raw and calibrated) and lab results."""
     hub = Hub(cfg)
@@ -132,10 +153,14 @@ def run_qaqc(cfg: Config, crm_values_path, blank_limit_ppm: float = 20.0) -> dic
     if hub.has_table("lab_assays"):
         sources["lab"] = _as_ppm(hub.read_table("lab_assays"), use_calibrated=False)
 
-    tables, summary = {}, {}
+    tables, summary, batch_tables = {}, {}, {}
+    batches = _batches(hub)
     for name, res in sources.items():
         els = _elements(res)
         crm = qaqc.crm_check(res, crm_of, certified)
+        b = batches.get("lab" if name == "lab" else "pxrf")
+        if b and len(b[1]) >= 2:  # one batch has nothing to compare with
+            batch_tables[name] = qaqc.crm_by_batch(crm, *b)
         blank = qaqc.blank_check(res, blanks, {el: blank_limit_ppm for el in els if el not in MAJOR_ELEMENTS})
         have = set(res["sample_id"])  # e.g. the lab assays only a subset
         dups = qaqc.duplicate_check(res, [(o, d) for o, d in pairs if o in have and d in have], els)
@@ -143,7 +168,13 @@ def run_qaqc(cfg: Config, crm_values_path, blank_limit_ppm: float = 20.0) -> dic
         summary[name] = qaqc.qaqc_summary(crm=crm, blanks=blank, duplicates=dups)
     report = cfg.path("field") / "qa" / "qaqc_report.xlsx"
     report.parent.mkdir(parents=True, exist_ok=True)
-    qaqc.write_qaqc_report(report, **{k: v for k, v in tables.items() if len(v)})
+    qaqc.write_qaqc_report(report, **{k: v for k, v in tables.items() if len(v)},
+                           **{f"{k}_crm_batches": v for k, v in batch_tables.items() if len(v)})
+    chart = report.parent / "crm_control.png"
+    chart.unlink(missing_ok=True)
+    chart = qaqc.crm_control_chart(chart, batch_tables)
+    alerts = qaqc.batch_alerts(batch_tables)
+    series = qaqc.series_status(batch_tables)
     # The same results for zamex Desktop's QA/QC tab: counts, the criteria, and every failed check.
     summary_file = report.parent / "qaqc_summary.json"
     summary_file.write_text(json.dumps({
@@ -151,9 +182,15 @@ def run_qaqc(cfg: Config, crm_values_path, blank_limit_ppm: float = 20.0) -> dic
         "crm_values": Path(crm_values_path).name, "blank_limit_ppm": blank_limit_ppm,
         "criteria": {"crm": "recovery within ±20 % of the certified value",
                      "blanks": f"below {blank_limit_ppm:g} ppm (major elements not checked)",
-                     "duplicates": "half absolute relative difference (HARD) at most 20 %"},
-        "summary": summary, "failures": qaqc_failures(tables)}, indent=2))
-    return {"summary": summary, "report": report, "summary_file": summary_file, "tables": tables}
+                     "duplicates": "half absolute relative difference (HARD) at most 20 %",
+                     "batches": "CRM mean recovery per batch: outside ±20 %; 2 batches in a row beyond ±10 % on "
+                                "the same side (drift); 5 in a row each higher or each lower (trend)"},
+        "summary": summary, "failures": qaqc_failures(tables),
+        "batches": {k: v.to_dict("records") for k, v in batch_tables.items()}, "batch_alerts": alerts,
+        "batch_series": series,
+        "control_chart": chart.name if chart else None}, indent=2, default=str))
+    return {"summary": summary, "report": report, "summary_file": summary_file, "tables": tables,
+            "batch_tables": batch_tables, "batch_alerts": alerts, "batch_series": series, "control_chart": chart}
 
 
 def qaqc_failures(tables: dict[str, pd.DataFrame], limit: int = 500) -> list[dict]:
@@ -213,8 +250,12 @@ def soil_geochem(cfg: Config) -> gpd.GeoDataFrame:
     return out
 
 
-def soil_anomalies(cfg: Config, element: str | None = None) -> dict:
-    """Anomalies on routine samples → hub layers soil_anomalies / soil_barren, plus a map."""
+def soil_anomalies(cfg: Config, element: str | None = None, pathfinders: list[str] | None = None,
+                   group_by: str | None = None) -> dict:
+    """Anomalies on routine samples → hub layers soil_anomalies / soil_barren, plus a map.
+
+    ``pathfinders`` (default ``field.pathfinders``) combine with the main element into one anomaly index;
+    ``group_by`` (default ``field.anomaly_group_by``, "" for none) gives each ground type its own threshold."""
     fs = cfg.field
     el = element or fs.element or cfg.model.commodity
     hub = Hub(cfg)
@@ -223,18 +264,39 @@ def soil_anomalies(cfg: Config, element: str | None = None) -> dict:
     col = f"{el}_ppm"
     if col not in routine.columns:
         raise ValueError(f"no {el} values yet; import pXRF or lab results first")
-    flagged, stats = anomaly.detect_anomalies(routine, col, fs.anomaly_mad_k,
-                                              exclude=routine["contamination_flag"].astype(bool).to_numpy(),
-                                              barren_clearance_m=2 * fs.station_spacing_m)
+    group_by = fs.anomaly_group_by if group_by is None else group_by
+    groups = routine[group_by] if group_by and group_by in routine.columns else None
+    notes = []
+    if group_by and groups is None:
+        notes.append(f"no '{group_by}' field in the field records: one threshold for all ground")
+    wanted = [p for p in (fs.pathfinders if pathfinders is None else pathfinders) if p != el]
+    have = [p for p in wanted if f"{p}_ppm" in routine.columns and routine[f"{p}_ppm"].notna().sum() >= 5]
+    if set(wanted) - set(have):
+        notes.append(f"no results yet for {', '.join(sorted(set(wanted) - set(have)))}: left out of the index")
+    common = dict(exclude=routine["contamination_flag"].astype(bool).to_numpy(),
+                  barren_clearance_m=2 * fs.station_spacing_m, groups=groups, min_group=fs.min_group_samples)
+    if have:
+        flagged, stats = anomaly.detect_multi_element(routine, [el, *have], fs.anomaly_mad_k, **common)
+        what = f"{el} + {', '.join(have)} index"
+        title = f"{cfg.name}: soil anomaly index ({', '.join([el, *have])}), anomalies ≥ {stats['threshold_index']:.1f}"
+        stats.update({"background_ppm": None, "threshold_ppm": None})
+    else:
+        flagged, stats = anomaly.detect_anomalies(routine, col, fs.anomaly_mad_k, **common)
+        what = el
+        by_type = groups is not None and sum(g["own_statistics"] for g in stats["by_ground"]) > 1
+        title = (f"{cfg.name}: soil {el} (log10), anomalies " + ("above each ground type's threshold" if by_type
+                                                                  else f"≥ {stats['threshold_ppm']:.0f} ppm"))
+    stats["notes"] = notes
+    stats["group_by"] = group_by if groups is not None else ""
     for name, mask in (("soil_anomalies", flagged["anomaly"]), ("soil_barren", flagged["barren"])):
         layer = flagged[mask.to_numpy()]
         if len(layer):
             hub.write_vector(layer, name)
             hub.register(name=name, kind="vector", source_path="soil_geochem", stored_as=f"{hub.gpkg.name}:{name}",
-                         crs=cfg.crs, summary=f"{len(layer)} {el} samples", source="zamex soil-anomalies")
+                         crs=cfg.crs, summary=f"{len(layer)} {what} samples", source="zamex soil-anomalies")
     out_dir = cfg.path("field") / "maps"
-    mapped = anomaly.soil_map(out_dir / f"soil_{el}_log10.tif", flagged, stats, fs.grid_cell_m,
-                              1.5 * fs.line_spacing_m, f"{cfg.name}: soil {el} (log10), anomalies ≥ {stats['threshold_ppm']:.0f} ppm")
+    stem = f"soil_{el}_{'_'.join(have)}_index" if have else f"soil_{el}_log10"
+    mapped = anomaly.soil_map(out_dir / f"{stem}.tif", flagged, stats, fs.grid_cell_m, 1.5 * fs.line_spacing_m, title)
     by_target = (flagged.groupby("target_id").agg(samples=("anomaly", "size"), anomalies=("anomaly", "sum"),
                                                   max_ppm=(col, "max")).reset_index())
     return {**stats, "element": el, "by_target": by_target, **mapped}

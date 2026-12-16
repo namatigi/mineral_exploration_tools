@@ -29,6 +29,9 @@ layers:
     - name: k_pct
       path: data/demo/raw/geophysics/k_pct.tif     # written in lon/lat on purpose
       source: synthetic stand-in for airborne radiometrics (K %)
+    - name: th_ppm
+      path: data/demo/raw/geophysics/th_ppm.tif
+      source: synthetic stand-in for airborne radiometrics (Th ppm); with k_pct it gives the K/Th ratio
     - name: gravity_bouguer
       path: data/demo/raw/geophysics/gravity_bouguer.tif
       source: synthetic stand-in for airborne gravity
@@ -53,7 +56,12 @@ layers:
     lat_col: lat
     crs: EPSG:4326
     field: commodity
+    year_field: year                # discovery year: `zamex validate --by year`
     source: synthetic stand-in for GSD mineral occurrence records
+
+features:                         # geology-aware inputs (K/Th from k_pct and th_ppm comes by default)
+  unit_contacts:
+    ore_shale: ore shale          # distance to the contacts of the Lower Roan ore-shale host
 
 model:
   commodity: Cu
@@ -79,6 +87,8 @@ field:                   # stage 2: soil sampling
   crm_every: 25
   blank_every: 50
   crm_names: [CRM-A]
+  pathfinders: [Co, As]    # one anomaly index from Cu with cobalt and arsenic
+  anomaly_group_by: horizon  # each ground type (B horizon, laterite, ...) gets its own threshold
 
 survey:
   line_spacing_m: 100

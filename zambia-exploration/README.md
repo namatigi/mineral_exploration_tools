@@ -59,11 +59,11 @@ zamex Desktop is a window over everything below, for geologists and field teams 
 |---|---|
 | Start | Run the demo (a synthetic project), create a new project, open a recent one |
 | Project & data | Set the study area and commodity; **Add data file…** copies a map, grid or occurrence list into the project and registers it, asking which column holds what. It also takes Geosoft grids (`.grd`, `.gxf`) and grids Geosoft XYZ line data. See what's loaded in the data hub. **Sentinel-2:** **Start Earth Engine export** (`s2-export`) and **Compute indices from download…** (`s2-indices`), which also adds iron oxide, clay/hydroxyl and NDVI to the data layers. **Coverage:** how much of the study area each grid and map covers (the model learns only where a layer has data), the known occurrences of the commodity inside it, and the faults; click a layer to see its footprint |
-| Prospectivity | Load data → build features → train. **Model options:** random forest or XGBoost (offered only when installed with `pip install '.[xgboost]'`; the installers leave it out), the number of bagging rounds, and **Learn from soil anomalies**. Model quality, what the model was trained with (and a note when the options have changed since), and the ranked targets. **Interactive map:** drag to pan, scroll to zoom; switch between score, uncertainty and percentile; show or hide targets, known occurrences, faults and soil anomalies. Click a target (or its row) for its area, score and uncertainty, and to plan a drone survey or soil sampling over it. Earlier plans are kept, but a soil plan is only redone after asking, because its sample IDs would be numbered again. Plans made before the last training are marked as out of date |
+| Prospectivity | Load data → build features → train. **Model options:** random forest or XGBoost (offered only when installed with `pip install '.[xgboost]'`; the installers leave it out), the number of bagging rounds, and **Learn from soil anomalies**. Model quality, what the model was trained with (and a note when the options have changed since), and the ranked targets. **Interactive map:** drag to pan, scroll to zoom; switch between score, uncertainty, percentile and **sample next** (where new samples would teach the model most); show or hide targets, known occurrences, faults, soil anomalies and the suggested sample sites. Click a target (or its row) for its area, score and uncertainty, **why it scores high** (the three inputs that raise its score most, e.g. "distance to the ore shale contact 200 m, closer than 89 % of the area"), to plan a drone survey or soil sampling over it, and **Report (PDF)**. Earlier plans are kept, but a soil plan is only redone after asking, because its sample IDs would be numbered again. Plans made before the last training are marked as out of date. **Validate…** checks the model on deposits it was not shown: each known deposit left out in turn, or trained on earlier discoveries and tested on later ones; the **Validation** tab shows how high each one ranked |
 | Drone survey | Flight plans per target, **Check flight plans** (the same safety checks as `zamex-gcs`), and a ready-to-copy `zamex-gcs fly` command. The **Checks** column shows each target's result (✓ 4/4, ✖ 3/4, or out of date once a plan changes); a failing plan is named with the reason, and Drone survey shows a count in the sidebar |
-| Drone data | **Import flight logs…** (`ingest-flight`) and **Grid a sensor survey…** (`grid-drone`, asking which column to grid); the flights, flights logged per target against the plans, and each gridded survey's map |
+| Drone data | **Import flight logs…** (`ingest-flight`) and **Grid a sensor survey…** (`grid-drone`, asking which column to grid and, for magnetometer data, which corrections to apply: base-station diurnal file, heading, line levelling, reduction to the pole); the flights, flights logged per target against the plans, and each gridded survey's map |
 | Field sampling | Soil-sampling plan, offline basemap download, QField folder, phone form; **Import field records…** lists every problem found. **Site map:** every sample site of a target, grey when planned, green when collected, red when skipped, with an amber or red ring where the latest import flagged or rejected its record; click a problem to find its site, or a site for its details |
-| Geochemistry | Import pXRF and lab files, calibrate, QA/QC report, soil anomaly maps (one panel per target). **QA/QC tab:** pass rates of the CRM, blank and duplicate checks for lab, calibrated and raw pXRF results (green at 95 % or more, amber from 80 %, red below) and every failed check, worst first; failed checks also show as a count on Geochemistry in the sidebar |
+| Geochemistry | Import pXRF and lab files, calibrate, QA/QC report, soil anomaly maps (one panel per target). **Anomaly options:** pathfinder elements combined with the main one, and a threshold per ground type. **Batches tab:** CRM recovery batch by batch (lab jobs, pXRF days) with a control chart, and an alert when results drift. **QA/QC tab:** pass rates of the CRM, blank and duplicate checks for lab, calibrated and raw pXRF results (green at 95 % or more, amber from 80 %, red below) and every failed check, worst first; failed checks also show as a count on Geochemistry in the sidebar |
 
 The installers leave out the Earth Engine library, so there the export button explains how to export from the command line or the Earth Engine Code Editor instead; computing the indices from the downloaded GeoTIFF works everywhere. A gridded drone survey is not added to the model automatically: it covers only the surveyed targets, so the model could learn where the drone flew rather than the geology. Add one by hand with **Add data file…** if you want it.
 
@@ -95,14 +95,18 @@ Run the demo. It uses **synthetic** data, not real geology:
 .venv/bin/zamex demo
 ```
 
-The demo generates a fake Copperbelt-style area and runs the whole pipeline. Only 60 % of the synthetic deposits are shown to the model; the demo then reports how many of the hidden 40 % it found. Outputs go to `data/demo/processed/`:
+The demo generates a fake Copperbelt-style area and runs the whole pipeline. Only 60 % of the synthetic deposits are shown to the model; the demo then reports how many of the hidden 40 % it found. Its occurrences carry made-up discovery years, so both kinds of `zamex validate -c config/demo.yaml` work on it. Outputs go to `data/demo/processed/`:
 
 | File | What it is |
 |---|---|
 | `prospectivity.tif` | band 1 score, band 2 uncertainty (spread across bags), band 3 percentile rank |
 | `prospectivity.png` | quick-look map with targets and known occurrences |
-| `targets.gpkg` | ranked target polygons; status is "new target" or "known occurrence" |
+| `targets.gpkg` | ranked target polygons; status is "new target" or "known occurrence"; `drivers` lists the inputs that raise each target's score most |
+| `target_explanations.csv` | why each target scores high: every input's contribution to its score, its value there and how it compares with the rest of the area |
 | `feature_importance.csv`, `model_report.json` | what drove the model, and the cross-validation metrics |
+| `sample_next.gpkg` | where new samples would teach the model most: sites near the target line where the bagging rounds disagree, spread apart, each with the reason (band 4 of `prospectivity.tif` maps the same for every cell) |
+| `reports/<target>.pdf` | from `zamex report`: two pages per target, the case for it and its follow-up |
+| `validation_deposit.*`, `validation_year.*` | from `zamex validate`: how high each deposit ranked when the model was not shown it (JSON summary, CSV per deposit) |
 | `model_runs.jsonl` | one line per training run (inputs, options, AUC, capture, targets), so runs can be compared; zamex Desktop shows it as the run history |
 | `missions/*.waypoints` | drone survey sorties (QGC WPL 110) for QGroundControl / Mission Planner |
 | `missions/survey_plan.gpkg`, `mission_summary.csv` | sorties as lines for QGIS; line-km and flight time per target |
@@ -122,10 +126,10 @@ cargo test --workspace --exclude zamex-py   # Rust tests, including flights agai
    |---|---|
    | Geological map (units, faults) | Geological Survey Department (GSD) Digital Store; national 1:1M map shapefile; 1:100k sheets on request |
    | Mineral occurrences | GSD occurrence records and legacy exploration reports (1920s onward), as a CSV with lon/lat and a free-text `commodity` column |
-   | Magnetics, radiometrics (K), gravity | GSD national high-resolution airborne survey, as releases happen; First Quantum's Copperbelt survey is lodged with the GSD |
+   | Magnetics, radiometrics (K, Th), gravity | GSD national high-resolution airborne survey, as releases happen; First Quantum's Copperbelt survey is lodged with the GSD |
    | Sentinel-2 indices | `zamex s2-export`, then `zamex s2-indices --input <download>.tif` |
 
-   Check each dataset's licence and record it in the config. The `source` and `licence` fields end up in the hub catalog.
+   Check each dataset's licence and record it in the config. The `source` and `licence` fields end up in the hub catalog. If the occurrence list has a discovery year, name its column with `year_field:` so that `zamex validate --by year` can use it.
 
 2. Old GSD files are often in **Arc 1950** (e.g. EPSG:20935, UTM 35S). If a file has no `.prj`, set `crs:` for that layer and ingestion will convert it.
 
@@ -136,6 +140,9 @@ cargo test --workspace --exclude zamex-py   # Rust tests, including flights agai
    .venv/bin/zamex catalog         # what is in the hub and where it came from
    .venv/bin/zamex features
    .venv/bin/zamex train
+   .venv/bin/zamex validate                            # leave each known deposit out in turn
+   .venv/bin/zamex validate --by year --before 1990    # train on finds up to 1990, test on later ones
+   .venv/bin/zamex report --targets T001 T004          # a two-page PDF per target (default: the best five)
    .venv/bin/zamex plan-missions --home 27.85,-12.55   # set a real launch point
    ```
 
@@ -167,10 +174,23 @@ Airborne magnetic, radiometric and gravity surveys are usually delivered in Geos
 
 ## How the model works
 
+- **Inputs:** each grid and its derivatives, the geological map's units, and distances to unit contacts and faults. Geology-aware inputs come from the `features:` section of the config:
+  - **ratios of two grids**, by default K/Th (`k_pct_over_th_ppm`), which picks out potassic alteration where potassium alone also maps granites;
+  - **distance to a named unit's contacts**, e.g. `unit_contacts: {ore_shale: "ore shale"}` (the name is matched against the map's unit names, case ignored);
+  - **distance to fault intersections and fault bends** (bends sharper than `fault_bend_deg`, default 30°, after smoothing the faults to the cell size), where many hydrothermal deposits sit.
+  An input whose layers are missing is skipped.
 - **Labels:** cells at or near a known occurrence are *positive*. Everything else is **unlabeled**, not negative, because most of Zambia is unexplored rather than barren.
 - **PU bagging:** each round trains a random forest (or XGBoost) on all positives against a random sample of unlabeled cells. The average over rounds is the score, and the spread is the uncertainty. Random forests accept missing values, so gaps in geophysics coverage do not drop cells.
 - **Spatial block cross-validation:** whole 5 km blocks are held out. This stops neighbouring cells from leaking into the test set and inflating the accuracy. The key metric is the share of held-out occurrences in the top 5/10/20 % of the area; a random map scores 5/10/20 %.
 - **Targets:** connected areas in the top N % of the map, ranked by mean score. Targets with no known occurrence are the new ideas.
+- **Why a target scores high:** each input in turn is set to the area's typical value (its median; for the geological map, the most common unit) inside the target, and the target is scored again. The drop in its score is that input's contribution. A negative contribution means the input holds the target back.
+- **Where to sample next:** a cell is worth sampling when the model can't tell which side of the target line it is on. Band 4 of `prospectivity.tif` (`sample_next`) is the chance that a cell is really on the other side, given how much the bagging rounds disagree about it. `sample_next.gpkg` lists the best sites (default 20, at least 1 km apart): they're ranked by how far their 95 % range reaches across the line, skipping known occurrences and ground already soil-sampled. The model's spread understates the real uncertainty, so treat the list as an order of priority, not a probability.
+- **Target reports (`zamex report`):** two A4 pages per target.
+  - **Page 1:** the map, the key facts, why the target scores high, and how far to trust the model.
+  - **Page 2:** its flight plans and safety checks, the flights flown, the soil sampling and anomalies, QA/QC alerts, where to sample next, and what to do next.
+
+  Plans, samples and flights are found by location, so a report stays right after retraining renumbers the targets.
+- **Validation on deposits (`zamex validate`):** spatial cross-validation holds out blocks of ground; this holds out *deposits*. With `--by deposit`, each known deposit is left out in turn (in up to `--groups` groups, default 20, when there are many); occurrences whose buffers touch count as one deposit, so a neighbour can't give it away. With `--by year --before Y`, the model learns only from discoveries up to Y and is tested on deposits found later, which is the closest check to real use. A left-out deposit is treated as unexplored ground, soil results near it are set aside, and its rank is the share of the area scoring higher than its best cell. A random map puts 5/10/20 % of deposits in the top 5/10/20 %.
 
 A geologist must review the results. The model finds areas that *look like* known deposits, given the data it was shown.
 
@@ -198,6 +218,7 @@ zamex lab-ingest   --input als_certificate.csv
 zamex pxrf-calibrate                               # pXRF → lab, per element
 zamex qaqc --crm-values crm_values.csv             # CRMs, blanks, field duplicates → Excel report
 zamex soil-anomalies --element Cu                  # anomalies, soil map, model training layers
+zamex soil-anomalies --pathfinders Co,As           # one index from Cu with cobalt and arsenic
 zamex demo-field                                   # all of the above on SYNTHETIC data (after `zamex demo`)
 ```
 
@@ -287,9 +308,22 @@ The environment path must contain no spaces, which is why it lives in `~/.zamex`
 - **Blanks:** below a limit.
 - **Field duplicates:** half absolute relative difference at most 20 %.
 
-`qaqc` also writes `qaqc_summary.json` next to the report: the counts, the criteria and every failed check, which zamex Desktop shows on the Geochemistry page.
+- **Batch by batch:**
+  - **What's checked:** CRM recovery is averaged per batch (a lab certificate's batch, job or work-order column, else the file it came in; for pXRF, the day it was read).
+  - **The rules:** a batch is flagged when its mean is outside ±20 %, when two batches in a row are more than 10 % off on the same side (drift), or after five batches in a row each higher, or each lower (trend).
+  - **Why:** a lab creeping up a few percent a batch passes every per-sample check; these rules catch it mid-season.
+  - **Output:** an extra sheet per source in the report and a control chart (`crm_control.png`).
 
-**Anomalies and the model.** The soil map uses the Rust IDW gridding. The anomaly threshold is median + k × MAD (median absolute deviation) on log10 values, so a few very high values can't inflate the background. The results go to two hub layers:
+`qaqc` also writes `qaqc_summary.json` next to the report: the counts, the criteria, every failed check and the batch alerts, which zamex Desktop shows on the Geochemistry page.
+
+**Anomalies and the model.** The soil map uses the Rust IDW gridding. The anomaly threshold is median + k × MAD (median absolute deviation) on log10 values, so a few very high values can't inflate the background.
+- **Per ground type** (`field.anomaly_group_by: horizon`, the default): laterite scavenges metals and carries a higher background than residual soil, and Kalahari sand a much lower one. Each horizon recorded on the form therefore gets its own background and threshold. A horizon with fewer than `min_group_samples` (15) samples uses the statistics of all samples.
+- **Several elements** (`field.pathfinders`, e.g. `[Co, As]` for copper):
+  - each element becomes a robust z-score against its own ground type, and the anomaly index is their average;
+  - each element counts for at most ±3, so copper alone (a mineralised boulder, a dirty bag) can't make an anomaly;
+  - a sample needs results for at least half of the elements.
+
+The results go to two hub layers:
 - **`soil_anomalies`:** add it to `model.extra_positive_layers` and retrain (`zamex train`) to teach the model what was found on the ground. In zamex Desktop, tick **Learn from soil anomalies** on the Prospectivity page and train again. Each cluster of anomalous samples counts as one more occurrence, placed under its strongest samples. Labelling every anomalous sample made one well-sampled target outweigh the known occurrences, and the model then ranked unseen deposits lower.
 - **`soil_barren`:** background sites with no anomaly nearby. They can be used as `model.reliable_negative_layers`, but only with care: a quiet surface doesn't rule out a deposit under deep cover, as in much of the Copperbelt, so this is off by default.
 
@@ -344,9 +378,17 @@ On Linux, the serial-port support for telemetry radios needs `libudev-dev`. With
    ```bash
    zamex ingest-flight --log missions/T014_sortie01.flight-*.csv             # track → hub layer "flights"
    zamex grid-drone --input magarrow_T014.csv --value-col mag_nT --cell 5    # sensor → GeoTIFF
+   zamex grid-drone --input magarrow_T014.csv --value-col mag_nT --cell 5 \
+       --diurnal base_station.csv --heading --level --rtp --inc -45 --dec -4   # I and D: your area and date
    ```
 
-   `grid-drone` takes any CSV with lon/lat and a value column. Apply sensor corrections first in the sensor's own software (diurnal and heading corrections for magnetics, height correction for gamma).
+   `grid-drone` takes any CSV with lon/lat and a value column. For magnetometer data it can correct the readings first (`zamex.magnetics`):
+   - **`--diurnal base.csv`:** subtracts the daily drift recorded by a base-station magnetometer, which needs a time column in both files.
+   - **`--heading`:** removes the level shift between flight directions. Each direction is compared only with lines flown the other way.
+   - **`--level`:** levels each flight line against its neighbours. This is median levelling without tie lines; striping that survives it needs tie lines or micro-levelling.
+   - **`--rtp --inc I --dec D`:** also writes the grid reduced to the pole, so anomalies sit over their sources. Take the inclination and declination for the survey date from the NOAA or BGS calculator, or set `survey.mag_inclination_deg` / `mag_declination_deg`. It is unstable near the magnetic equator (|I| < 20°).
+
+   Readings on turns are dropped once lines are needed. On a synthetic survey with a 20 nT diurnal swing, a ±6 nT heading error and random line offsets, the corrections bring the grid from 8.8 nT to 0.8 nT of the true field. Height correction for gamma still belongs in the sensor's software.
 
 `zamex-gcs upload` (upload and verify only), `zamex-gcs watch` (monitor and log, no automatic actions) and `zamex-gcs rtl` (immediate return) are also available.
 

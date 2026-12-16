@@ -153,8 +153,15 @@ def generate(cfg: Config, seed: int = 7, n_deposits: int = 30, reveal_fraction: 
     clay = (1.15 + 0.05 * halo * (1 - ndvi) - 0.12 * ndvi
             + 0.03 * _smooth_noise(rng, shp, 1000 / res) + rng.normal(0, 0.015, shp))
 
+    # Layers added later draw from their own generator, so everything above stays as it was for a given seed.
+    extra = np.random.default_rng(seed + 1000)
+    # Thorium follows the rock types like potassium but is not raised over the alteration halos: K/Th picks out
+    # the potassic alteration, where potassium alone also lights up the granites.
+    th_ppm = np.clip(gaussian_filter(_lut(units, {1: 20.0, 2: 12.0, 3: 3.0, 4: 11.0, 5: 9.0}), 400 / res)
+                     + 1.2 * _smooth_noise(extra, shp, 1500 / res) + extra.normal(0, 0.4, shp), 0.5, None)
+
     rasters = {r.name: cfg.resolve(r.path) for r in cfg.rasters}
-    arrays = {"mag_tmi": mag, "gravity_bouguer": gravity, "clay_hydroxyl": clay, "ndvi": ndvi}
+    arrays = {"mag_tmi": mag, "gravity_bouguer": gravity, "clay_hydroxyl": clay, "ndvi": ndvi, "th_ppm": th_ppm}
     for name, arr in arrays.items():
         if name in rasters:
             write_raster(rasters[name], grid, arr, [name])
@@ -184,6 +191,7 @@ def generate(cfg: Config, seed: int = 7, n_deposits: int = 30, reveal_fraction: 
             "name": [f"OCC-{i + 1:03d}" for i in range(len(revealed))],
             spec.field or "commodity": rng.choice(["Cu-Co", "Cu", "Copper", "Cu, Co"], size=len(revealed)),
             spec.lon_col: np.round(lon, 6), spec.lat_col: np.round(lat, 6), "source": "synthetic",
+            spec.year_field or "year": extra.integers(1925, 2021, size=len(revealed)),  # discovery year
         })
         n_other = 6
         ox, oy = rng.uniform(xmin, xmax, n_other), rng.uniform(ymin, ymax, n_other)
@@ -192,6 +200,7 @@ def generate(cfg: Config, seed: int = 7, n_deposits: int = 30, reveal_fraction: 
             "name": [f"OCC-{len(revealed) + i + 1:03d}" for i in range(n_other)],
             spec.field or "commodity": rng.choice(["Mn", "Au", "Emerald", "Manganese"], size=n_other),
             spec.lon_col: np.round(olon, 6), spec.lat_col: np.round(olat, 6), "source": "synthetic",
+            spec.year_field or "year": extra.integers(1925, 2021, size=n_other),
         })
         path = cfg.resolve(spec.path)
         path.parent.mkdir(parents=True, exist_ok=True)

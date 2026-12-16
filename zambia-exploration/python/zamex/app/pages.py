@@ -53,6 +53,7 @@ from zamex.app.coverage import coverage
 from zamex.app.mapview import MapView, map_data
 from zamex.app.sitemap import PROBLEM_COLOURS, STATUS_COLOURS, SiteMap, site_data
 from zamex.app.status import S2_INDICES
+from zamex.model.explain import describe, drivers
 from zamex.model.history import describe_changes, read_runs
 from zamex.app.widgets import Card, CaptureBars, ImageView, PassBars, open_path, run_cli, set_table, table
 
@@ -781,10 +782,94 @@ QA_SOURCES = {"lab": "lab", "pxrf_calibrated": "pXRF calibrated", "pxrf_raw": "p
 QA_CHECKS = {"crm": "CRM", "blanks": "blank", "duplicates": "duplicate"}
 
 
+def _discovery_years(cfg) -> list[int]:
+    """The occurrences' discovery years, when the project names a year column (occurrences.year_field)."""
+    field = cfg.occurrences.year_field if cfg.occurrences else None
+    if not field:
+        return []
+    try:
+        from zamex.hub import Hub
+
+        occ = Hub(cfg).read_vector("occurrences")
+    except Exception:  # noqa: BLE001 - no hub yet, or no occurrences loaded
+        return []
+    if field not in occ.columns:
+        return []
+    return [int(y) for y in pd.to_numeric(occ[field], errors="coerce").dropna()]
+
+
 def _training_settings(source) -> dict:
     """The settings that change a trained model, from ModelSettings or a report's "settings"."""
     get = source.get if isinstance(source, dict) else lambda k, d=None: getattr(source, k, d)
     return {k: sorted(get(k, [])) if k.endswith("layers") else get(k) for k in TRAINING_SETTINGS}
+
+
+class ValidateDialog(QDialog):
+    """How to check the model on deposits it was not shown (the options of `zamex validate`)."""
+
+    def __init__(self, parent, n_bags: int, years: list[int]):
+        super().__init__(parent)
+        self.setWindowTitle("Validate the model")
+        self.method = QComboBox()
+        self.method.addItem("Leave each known deposit out in turn", "deposit")
+        self.method.addItem("Train on earlier discoveries, test on later ones", "year")
+        self.before = QSpinBox()
+        self.groups = QSpinBox()
+        self.groups.setRange(2, 500)
+        self.groups.setValue(20)
+        self.groups.setToolTip("With more deposits than this, they are left out in this many groups instead of one "
+                               "at a time, which keeps the number of trainings down")
+        self.bags = QSpinBox()
+        self.bags.setRange(1, 200)
+        self.bags.setValue(n_bags)
+        self.bags.setToolTip("Bagging rounds in each training; fewer is quicker, more is steadier")
+        if years:
+            self.before.setRange(min(years), max(years) - 1 if max(years) > min(years) else max(years))
+            self.before.setValue(int(np.percentile(years, 70)))  # about a third of the finds come later
+            self.before.setToolTip(f"Discovery years run from {min(years)} to {max(years)}")
+        else:
+            self.method.model().item(1).setEnabled(False)
+            self.method.setItemData(1, "Needs a discovery-year column for the occurrences (occurrences.year_field "
+                                       "in the project settings)", Qt.ItemDataRole.ToolTipRole)
+        self.hint = QLabel()
+        self.hint.setObjectName("muted")
+        self.hint.setWordWrap(True)
+        self.hint.setMinimumWidth(380)
+        form = QFormLayout(self)
+        form.addRow("Method", self.method)
+        form.addRow("Train on discoveries up to", self.before)
+        form.addRow("Runs at most", self.groups)
+        form.addRow("Bags per run", self.bags)
+        form.addRow(self.hint)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        form.addRow(buttons)
+        self.method.currentIndexChanged.connect(self._update)
+        self.before.valueChanged.connect(self._update)
+        self._years = years
+        self._update()
+
+    def _update(self):
+        by = self.method.currentData()
+        form = self.layout()
+        form.setRowVisible(self.before, by == "year")
+        form.setRowVisible(self.groups, by == "deposit")
+        if by == "year":
+            later = sum(y > self.before.value() for y in self._years)
+            self.hint.setText(f"Trains only on what was known by {self.before.value()}, then checks how high the "
+                              f"{later} later find{'s' if later != 1 else ''} rank, as if they were still unexplored "
+                              "ground. Occurrences with no year are left out.")
+        else:
+            self.hint.setText("Each known deposit is treated as unexplored ground in turn, the model is trained on "
+                              "the rest, and we see how high the left-out deposit ranks. Occurrences close together "
+                              "count as one deposit, so a neighbour can't give it away.")
+
+    def args(self) -> list[str]:
+        out = ["--by", self.method.currentData(), "--bags", str(self.bags.value())]
+        if self.method.currentData() == "year":
+            return out + ["--before", str(self.before.value())]
+        return out + ["--groups", str(self.groups.value())]
 
 
 class ProspectivityPage(Page):
@@ -800,6 +885,9 @@ class ProspectivityPage(Page):
         self.add_action("3 · Train model", lambda: self._cli("Train the model", "train"))
         self.add_action("Run all steps", lambda: self._cli("Load, build and train", "run"),
                         tip="Also writes drone survey plans for the top targets", primary=True)
+        self.add_action("Validate…", self.validate,
+                        tip="How well the model finds deposits it was not shown: each known deposit left out in "
+                            "turn, or later discoveries")
         self.finish_actions()
         self.layout_.addLayout(self._options_row())
         split = QSplitter(Qt.Orientation.Horizontal)
@@ -831,6 +919,7 @@ class ProspectivityPage(Page):
         self.lists.setDocumentMode(True)
         self.lists.addTab(self.targets, "Targets")
         self.lists.addTab(self.runs, "Run history")
+        self.lists.addTab(self._validation_tab(), "Validation")
         ll.addWidget(Card(None, widget=self.lists), 1)
         split.addWidget(left)
         split.addWidget(self._map_card())
@@ -839,6 +928,84 @@ class ProspectivityPage(Page):
         self.targets.selectionModel().selectionChanged.connect(lambda *_: self._table_selected())
         self.targets.doubleClicked.connect(lambda *_: self.mapview.zoom_to_target(self.mapview.selected or ""))
         self._map_key = None
+        self._expl_key, self._expl = None, None
+
+    def _validation_tab(self) -> QWidget:
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        lay.setContentsMargins(8, 8, 8, 0)
+        self.val_summary = QLabel()
+        self.val_summary.setTextFormat(Qt.TextFormat.RichText)
+        self.val_summary.setWordWrap(True)
+        self.val_table = table()
+        self.val_table.setToolTip("How high each left-out deposit ranked: the share of the area that scored higher. "
+                                  "Low is good; the hardest to find are at the bottom.")
+        lay.addWidget(self.val_summary)
+        lay.addWidget(self.val_table, 1)
+        return w
+
+    def validate(self):
+        cfg = self.cfg()
+        if cfg is None:
+            return
+        if not (cfg.path("outputs") / "features.tif").exists():
+            QMessageBox.information(self, "Validate the model", "Build the features first (step 2).")
+            return
+        dlg = ValidateDialog(self, cfg.model.n_bags, _discovery_years(cfg))
+        if not dlg.exec():
+            return
+        self.win.run("Validate the model", run_cli, ["validate", "-c", str(self.win.cfg_path), *dlg.args()],
+                     after=lambda _: self.lists.setCurrentIndex(2))
+
+    def _refresh_validation(self, out: Path) -> None:
+        reports = []
+        for by in ("deposit", "year"):
+            p = out / f"validation_{by}.json"
+            if p.exists():
+                try:
+                    reports.append((p.stat().st_mtime, json.loads(p.read_text())))
+                except (OSError, ValueError):
+                    continue
+        if not reports:
+            self.val_summary.setText(f"<span style='color:{theme.MUTED}'>Not validated yet. <b>Validate…</b> "
+                                     "leaves each known deposit out in turn (or trains on earlier discoveries only) "
+                                     "and checks how high the left-out ones rank.</span>")
+            set_table(self.val_table, None)
+            self.lists.setTabText(2, "Validation")
+            return
+        reports.sort(key=lambda r: r[0], reverse=True)
+        lines = []
+        for when, r in reports:
+            cap = r["capture"]
+            pct = lambda v: "–" if v is None else f"{v:.0%}"  # noqa: E731
+            lines.append(f"<b>{r['method'][:1].upper() + r['method'][1:]}</b> "
+                         f"<span style='color:{theme.MUTED}'>({datetime.fromtimestamp(when):%d %b %Y})</span><br>"
+                         f"{r['deposits']} deposits; in the top 5 / 10 / 20 % of the area: "
+                         f"<b>{pct(cap['top_5pct'])} / {pct(cap['top_10pct'])} / {pct(cap['top_20pct'])}</b> "
+                         f"<span style='color:{theme.MUTED}'>(a random map: 5 / 10 / 20 %)</span>"
+                         + (f"<br><span style='color:{theme.MUTED}'>{r['note']}</span>" if r.get("note") else ""))
+        self.val_summary.setText("<br><br>".join(lines))
+        latest = reports[0][1]
+        df = pd.DataFrame(latest["by_deposit"])
+        if len(df):
+            df = df.rename(columns={"names": "deposit (occurrences)", "top_pct": "top % of area"})
+            keep = ["deposit (occurrences)", "occurrences"] + (["year"] if latest["by"] == "year" else []) \
+                + ["top % of area"]
+            df = df[[c for c in keep if c in df.columns]]
+        set_table(self.val_table, df if len(df) else None)
+        self.lists.setTabText(2, f"Validation ({latest['deposits']})")
+
+    def _explanations(self, out: Path) -> pd.DataFrame | None:
+        """outputs/target_explanations.csv, read again only when it changes."""
+        p = out / "target_explanations.csv"
+        key = (str(p), p.stat().st_mtime_ns if p.exists() else 0)
+        if key != self._expl_key:
+            self._expl_key = key
+            try:
+                self._expl = pd.read_csv(p, dtype={"target_id": str, "unit": str}) if p.exists() else None
+            except (OSError, ValueError, pd.errors.EmptyDataError):
+                self._expl = None
+        return self._expl
 
     def _options_row(self) -> QHBoxLayout:
         row = QHBoxLayout()
@@ -920,7 +1087,7 @@ class ProspectivityPage(Page):
         seg.setSpacing(0)
         self.band_group = QButtonGroup(self)
         for i, (key, label) in enumerate((("score", "Score"), ("uncertainty", "Uncertainty"),
-                                          ("percentile", "Percentile"))):
+                                          ("percentile", "Percentile"), ("sample_next", "Sample next"))):
             b = QPushButton(label)
             b.setObjectName("segment")
             b.setCheckable(True)
@@ -928,16 +1095,22 @@ class ProspectivityPage(Page):
             b.setProperty("band", key)
             b.setToolTip({"score": "The model's score (PU-bagged probability)",
                           "uncertainty": "How much the score varies between bagging rounds",
-                          "percentile": "Rank of each cell's score, 100 = best"}[key])
+                          "percentile": "Rank of each cell's score, 100 = best",
+                          "sample_next": "Where new samples would teach the model most: the chance a cell is on "
+                                         "the other side of the target line, given how much the bagging rounds "
+                                         "disagree. 1 = right on the line"}[key])
             self.band_group.addButton(b, i)
             seg.addWidget(b)
         self.band_group.buttonClicked.connect(lambda b: self.mapview.show_band(b.property("band")))
         bar.addLayout(seg)
         self.layer_boxes = {}
         for key, label in (("targets", "Targets"), ("occurrences", "Occurrences"), ("faults", "Faults"),
-                           ("soil_anomalies", "Soil anomalies")):
+                           ("soil_anomalies", "Soil anomalies"), ("sample_next", "Sample next")):
             cb = QCheckBox(label)
-            cb.setChecked(key != "soil_anomalies")
+            cb.setChecked(key not in ("soil_anomalies", "sample_next"))
+            if key == "sample_next":
+                cb.setToolTip("The best sites to sample next (yellow diamonds), spread apart: uncertain ground "
+                              "near the target line. outputs/sample_next.gpkg")
             cb.toggled.connect(lambda on, k=key: self.mapview.set_layer_visible(k, on))
             bar.addWidget(cb)
             self.layer_boxes[key] = cb
@@ -981,10 +1154,19 @@ class ProspectivityPage(Page):
         self.pop_detail.setObjectName("muted")
         self.pop_detail.setWordWrap(True)
         lay.addWidget(self.pop_detail)
+        self.pop_why = QLabel()
+        self.pop_why.setTextFormat(Qt.TextFormat.RichText)
+        self.pop_why.setWordWrap(True)
+        self.pop_why.setToolTip("Each input set to the area's typical value in turn: how much lower the target "
+                                "would then score")
+        lay.addWidget(self.pop_why)
         self.pop_drone = self.win.button("Plan drone survey", lambda: self.plan_drone_for(self.mapview.selected))
         self.pop_soil = self.win.button("Plan soil sampling", lambda: self.plan_soil_for(self.mapview.selected))
         zoom = self.win.button("Zoom to target", lambda: self.mapview.zoom_to_target(self.mapview.selected or ""))
-        for b in (self.pop_drone, self.pop_soil, zoom):
+        report = self.win.button("Report (PDF)", lambda: self.report_for(self.mapview.selected))
+        report.setToolTip("Two pages for a committee or a licence application: the case for this target and its "
+                          "follow-up (outputs/reports/)")
+        for b in (self.pop_drone, self.pop_soil, zoom, report):
             lay.addWidget(b)
         return box
 
@@ -1001,6 +1183,10 @@ class ProspectivityPage(Page):
                 there = data is not None and (name in self.mapview.groups)
                 cb.setEnabled(there)
                 self.mapview.set_layer_visible(name, cb.isChecked())
+            has_next = data is not None and "sample_next" in data["bands"]
+            self.band_group.button(3).setEnabled(has_next)
+            if not has_next and self.mapview.band == "sample_next":
+                self.band_group.button(0).click()
             self._select(selected if selected in self.mapview.target_items else None)
         elif self.mapview.selected:
             self._show_popup(self.mapview.selected)  # the planned / not-planned buttons may have changed
@@ -1076,11 +1262,24 @@ class ProspectivityPage(Page):
             + f"<br>{known} known occurrence{'s' if known != 1 else ''} inside"
             + (f"<br><span style='color:{theme.WARN}'>The {' and '.join(stale)} predate the last training; target "
                "numbers may have changed since.</span>" if stale else ""))
+        self.pop_why.setText(self._why_html(tid))
         self.pop_drone.setText("Show flight plans" if tid in plans["drone"]["ids"] else "Plan drone survey")
         self.pop_soil.setText("Show sampling plan" if tid in plans["soil"]["ids"] else "Plan soil sampling")
         self.popup.show()
         self.popup.raise_()
         self.mapview.place_overlays()  # its height follows the text
+
+    def _why_html(self, tid: str) -> str:
+        cfg = self.cfg()
+        expl = self._explanations(cfg.path("outputs")) if cfg is not None else None
+        if expl is None:
+            return f"<span style='color:{theme.MUTED}'>Train the model again to see why it scores high.</span>"
+        top = drivers(expl, tid)
+        if not top:
+            return f"<span style='color:{theme.MUTED}'>No single input stands out for this target.</span>"
+        items = "<br>".join(f"<b>+{d['contribution']:.2f}</b>&nbsp; {describe(d)}" for d in top)
+        return (f"<b>Why it scores high</b><br>{items}<br><span style='color:{theme.MUTED}; font-size:11px'>"
+                "Score lost if the input were typical of the area</span>")
 
     def _ask(self, title: str, text: str) -> bool:
         """A Yes/No question whose default is No."""
@@ -1088,6 +1287,15 @@ class ProspectivityPage(Page):
                           QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, self)
         box.setDefaultButton(QMessageBox.StandardButton.No)
         return box.exec() == QMessageBox.StandardButton.Yes
+
+    def report_for(self, tid: str | None) -> None:
+        """Write the target's PDF report, then open it."""
+        cfg = self.cfg()
+        if not tid or cfg is None:
+            return
+        path = cfg.path("outputs") / "reports" / f"{tid}.pdf"
+        self.win.run(f"Write the report for {tid}", run_cli, ["report", "-c", str(self.win.cfg_path), "--targets", tid],
+                     after=lambda _: open_path(path) if path.exists() else None)
 
     def plan_drone_for(self, tid: str | None) -> None:
         """Flight plans for this target. plan-missions --targets replaces the whole set, so the targets that
@@ -1178,8 +1386,11 @@ class ProspectivityPage(Page):
         self.lists.setTabText(1, f"Run history ({0 if runs is None else len(runs)})")
         self.capture_caption.setVisible(self.capture.isVisibleTo(self.quality))
         targets = _read_layer(out / "targets.gpkg", "targets",
-                              ["target_id", "status", "area_km2", "mean_score", "known_occurrences"])
+                              ["target_id", "status", "area_km2", "mean_score", "known_occurrences", "drivers"])
+        if targets is not None and "drivers" in targets:
+            targets = targets.rename(columns={"drivers": "main drivers"})
         set_table(self.targets, targets)
+        self._refresh_validation(out)
         self.lists.setTabText(0, f"Targets ({0 if targets is None else len(targets)})")
         self._refresh_map(cfg)
 
@@ -1384,10 +1595,12 @@ class GridSurveyDialog(QDialog):
     NOT_READINGS = LON | LAT | {"utc_s", "time", "timestamp", "time_boot_ms", "alt", "alt_m", "rel_alt_m",
                                 "alt_msl_m", "heading_deg", "ground_speed_mps", "gps_fix", "satellites"}
 
-    def __init__(self, parent, path: Path, line_spacing_m: float):
+    def __init__(self, parent, path: Path, line_spacing_m: float, inclination: float | None = None,
+                 declination: float | None = None):
         super().__init__(parent)
         self.path = Path(path)
         self.setWindowTitle(f"Grid a sensor survey · {self.path.name}")
+        self._inc_dec = (inclination, declination)
         head = pd.read_csv(self.path, nrows=200)
         cols = list(head.columns)
         numeric = [c for c in cols if pd.api.types.is_numeric_dtype(head[c])]
@@ -1422,10 +1635,75 @@ class GridSurveyDialog(QDialog):
         form.addRow("Cell size", self.cell)
         form.addRow("Search radius", self.radius)
         form.addRow("Layer name", self.name)
+        self._magnetics(form, cols)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         form.addRow(buttons)
+
+    def _magnetics(self, form: QFormLayout, cols: list[str]) -> None:
+        """Magnetometer corrections (zamex.magnetics), offered for every reading, ticked for magnetic ones."""
+        head = QLabel("<b>Magnetics corrections</b>")
+        self.has_time = any(c.lower() in ("utc_s", "time", "timestamp", "utc", "datetime", "gps_time", "time_s")
+                            for c in cols)
+        self.base = QLineEdit()
+        self.base.setPlaceholderText("base-station CSV (time + nT), for the daily drift" if self.has_time
+                                     else "needs a time column in the survey file")
+        self.base.setEnabled(self.has_time)
+        browse = QPushButton("Browse…")
+        browse.setEnabled(self.has_time)
+        browse.clicked.connect(self._browse_base)
+        base_row = QHBoxLayout()
+        base_row.addWidget(self.base, 1)
+        base_row.addWidget(browse)
+        self.heading = QCheckBox("Heading: remove the level shift per flight direction")
+        self.level = QCheckBox("Level each flight line against its neighbours")
+        self.rtp = QCheckBox("Also write the grid reduced to the pole")
+        self.inc, self.dec = QDoubleSpinBox(), QDoubleSpinBox()
+        for box, lo, hi, tip in ((self.inc, -90.0, 90.0, "Inclination of the Earth's field here, degrees (negative "
+                                  "south of the magnetic equator)"),
+                                 (self.dec, -180.0, 180.0, "Declination, degrees east of true north")):
+            box.setRange(lo, hi)
+            box.setDecimals(1)
+            box.setSuffix("°")
+            box.setToolTip(tip + "; from the NOAA or BGS magnetic field calculator for the survey date")
+        inc, dec = self._inc_dec
+        self.inc.setValue(inc if inc is not None else 0.0)
+        self.dec.setValue(dec if dec is not None else 0.0)
+        rtp_row = QHBoxLayout()
+        rtp_row.addWidget(self.rtp)
+        rtp_row.addWidget(QLabel("I"))
+        rtp_row.addWidget(self.inc)
+        rtp_row.addWidget(QLabel("D"))
+        rtp_row.addWidget(self.dec)
+        rtp_row.addStretch(1)
+        self.rtp.toggled.connect(lambda on: (self.inc.setEnabled(on), self.dec.setEnabled(on)))
+        self.inc.setEnabled(False)
+        self.dec.setEnabled(False)
+        form.addRow(head)
+        form.addRow("Diurnal", base_row)
+        form.addRow("", self.heading)
+        form.addRow("", self.level)
+        form.addRow("", rtp_row)
+        self.value.currentTextChanged.connect(self._magnetic_defaults)
+        self._magnetic_defaults()
+
+    def _magnetic_defaults(self, *_):
+        magnetic = any(k in self.value.currentText().lower() for k in ("mag", "tmi", "_nt", "nt_"))
+        self.heading.setChecked(magnetic)
+        self.level.setChecked(magnetic)
+
+    def _browse_base(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Base-station magnetometer record", str(self.path.parent),
+                                              "CSV (*.csv);;All files (*)")
+        if path:
+            self.base.setText(path)
+
+    def mag_options(self) -> dict:
+        rtp = self.rtp.isChecked()
+        return {"diurnal": self.base.text().strip() or None, "heading": self.heading.isChecked(),
+                "level": self.level.isChecked(), "rtp": rtp, "inc": self.inc.value() if rtp else None,
+                "dec": self.dec.value() if rtp else None}
 
     def _name_hint(self):
         self.name.setPlaceholderText(f"drone_{self.value.currentText()}_{self.path.stem}")
@@ -1440,7 +1718,8 @@ class DroneDataPage(Page):
     title = "Drone data"
     intro = ("Bring the flights back. Flight logs written by zamex-gcs go into the data hub’s flights layer. A drone "
              "sensor survey (a CSV with longitude, latitude and a reading, such as a magnetometer export) is gridded "
-             "into a GeoTIFF with a quick-look map.")
+             "into a GeoTIFF with a quick-look map. Magnetometer readings can be corrected on the way (daily drift "
+             "from a base station, heading, line levelling) and the grid reduced to the pole.")
 
     def __init__(self, win):
         super().__init__(win)
@@ -1492,21 +1771,29 @@ class DroneDataPage(Page):
         if not path:
             return
         try:
-            dlg = GridSurveyDialog(self, Path(path), self.cfg().survey.line_spacing_m)
+            s = self.cfg().survey
+            dlg = GridSurveyDialog(self, Path(path), s.line_spacing_m, s.mag_inclination_deg, s.mag_declination_deg)
         except Exception as e:  # noqa: BLE001
             QMessageBox.warning(self, "Grid a sensor survey", f"Could not read {Path(path).name}:\n\n{e}")
             return
         if dlg.exec():
-            self.grid_survey(path, **dlg.options())
+            self.grid_survey(path, **dlg.options(), **dlg.mag_options())
 
     def grid_survey(self, path, value_col: str, lon_col: str = "lon", lat_col: str = "lat", cell_m: float = 5.0,
-                    radius_m: float | None = None, name: str | None = None) -> None:
+                    radius_m: float | None = None, name: str | None = None, diurnal: str | None = None,
+                    heading: bool = False, level: bool = False, rtp: bool = False, inc: float | None = None,
+                    dec: float | None = None) -> None:
         args = ["grid-drone", "-c", str(self.win.cfg_path), "--input", str(path), "--value-col", value_col,
                 "--lon-col", lon_col, "--lat-col", lat_col, "--cell", f"{cell_m:g}"]
         if radius_m:
             args += ["--radius", f"{radius_m:g}"]
         if name:
             args += ["--name", name]
+        if diurnal:
+            args += ["--diurnal", diurnal]
+        args += ["--heading"] * heading + ["--level"] * level
+        if rtp:
+            args += ["--rtp", "--inc", f"{inc:g}", "--dec", f"{dec:g}"]
         self.win.run(f"Grid {Path(path).name} ({value_col})", run_cli, args)
 
     def _show_grid(self):
@@ -1718,6 +2005,7 @@ class GeochemPage(Page):
         self.add_action("Find soil anomalies", lambda: self.win.run(
             "Find soil anomalies", run_cli, ["soil-anomalies", "-c", str(self.win.cfg_path)]), primary=True)
         self.finish_actions()
+        self.layout_.addLayout(self._anomaly_options())
         split = QSplitter(Qt.Orientation.Horizontal)
         split.setChildrenCollapsible(False)
         left = QWidget()
@@ -1761,6 +2049,17 @@ class GeochemPage(Page):
         cl.addWidget(formula)
         cl.addWidget(self.calibration, 1)
         self.geo_tabs.addTab(cal, "pXRF calibration")
+        bt = QWidget()
+        bl = QVBoxLayout(bt)
+        bl.setContentsMargins(12, 10, 12, 10)
+        self.batch_text = QLabel()
+        self.batch_text.setWordWrap(True)
+        self.batch_text.setTextFormat(Qt.TextFormat.RichText)
+        self.batch_chart = ImageView("Run QA/QC on results from two or more batches to see the control chart.")
+        self.batch_chart.setMinimumSize(320, 200)
+        bl.addWidget(self.batch_text)
+        bl.addWidget(self.batch_chart, 1)
+        self.geo_tabs.addTab(bt, "Batches")
         ll.addWidget(Card(None, widget=self.geo_tabs), 1)
         split.addWidget(left)
         self.map = ImageView("The soil anomaly map appears here.")
@@ -1769,11 +2068,80 @@ class GeochemPage(Page):
         split.setSizes([470, 690])
         self.layout_.addWidget(split, 1)
 
+    def _anomaly_options(self) -> QHBoxLayout:
+        self._loading = False
+        row = QHBoxLayout()
+        row.addWidget(QLabel("<b>Anomalies</b>"))
+        row.addWidget(QLabel("Pathfinders"))
+        self.pathfinders = QLineEdit()
+        self.pathfinders.setPlaceholderText("e.g. Co, As")
+        self.pathfinders.setMaximumWidth(140)
+        self.pathfinders.setToolTip("Elements combined with the main one into a single anomaly index (each as a robust "
+                                    "z-score against its own ground type). Blank: the main element alone")
+        self.pathfinders.editingFinished.connect(self._save_anomaly_options)
+        self.by_ground = QCheckBox("Threshold per ground type")
+        self.by_ground.setToolTip("Laterite carries a higher background than residual soil, Kalahari sand a lower "
+                                  "one: give each horizon recorded on the form its own threshold")
+        self.by_ground.toggled.connect(self._save_anomaly_options)
+        self.anomaly_note = QLabel()
+        self.anomaly_note.setObjectName("muted")
+        for w in (self.pathfinders, self.by_ground, self.anomaly_note):
+            row.addWidget(w)
+        row.addStretch(1)
+        return row
+
+    def _save_anomaly_options(self, *_):
+        cfg = self.cfg()
+        if self._loading or cfg is None:
+            return
+        wanted = {"pathfinders": [p.strip().capitalize() for p in re.split(r"[,;\s]+", self.pathfinders.text())
+                                  if p.strip()],
+                  "anomaly_group_by": "horizon" if self.by_ground.isChecked() else ""}
+        if all(getattr(cfg.field, k) == v for k, v in wanted.items()):
+            return
+        raw = proj.read_config(self.win.cfg_path)
+        raw.setdefault("field", {}).update(wanted)
+        try:
+            proj.write_config(self.win.cfg_path, raw)
+        except Exception as e:  # noqa: BLE001
+            QMessageBox.warning(self, "Anomaly options not saved", str(e))
+        self.refresh()
+
+    def _refresh_batches(self, q: dict | None, qa: Path) -> None:
+        series = (q or {}).get("batch_series", [])
+        chart = qa / (q or {}).get("control_chart") if q and q.get("control_chart") else None
+        self.batch_chart.set_image(chart if chart is not None and chart.exists() else None)
+        if not series:
+            self.batch_text.setText(f"<span style='color:{theme.MUTED}'>CRM results batch by batch (lab jobs, pXRF "
+                                    "days) appear here once QA/QC has run on two or more batches.</span>")
+            self.geo_tabs.setTabText(2, "Batches")
+            return
+        flagged = [s for s in series if s["flagged"]]
+        flagged.sort(key=lambda s: s["source"] == "pxrf_raw")  # real alerts first
+        lines = []
+        for s in flagged:
+            last = s["latest"]
+            what = (f"<b>{QA_SOURCES.get(s['source'], s['source'])}, {s['crm']} {s['element']}</b>: {s['flagged']} of "
+                    f"{s['batches']} batches flagged; latest {last['batch']} reads {last['mean_recovery_pct']} %")
+            if s["source"] == "pxrf_raw":  # uncalibrated: expected to be off, and calibration takes care of it
+                lines.append(f"<span style='color:{theme.MUTED}'>● {what} (uncalibrated, so expected)</span>")
+                continue
+            colour = theme.WARN if s["status"] in ("drift", "trend") else "#b91c1c"
+            lines.append(f"<span style='color:{colour}'>●</span> {what} ({last['note']})")
+        ok = len(series) - len(flagged)
+        if ok:
+            lines.append(f"<span style='color:{theme.MUTED}'>{ok} other CRM series steady.</span>")
+        self.batch_text.setText("<br>".join(lines))
+        real = [s for s in flagged if s["source"] != "pxrf_raw"]  # raw pXRF is expected to be off
+        self.geo_tabs.setTabText(2, f"Batches ({len(real)} alert{'s' if len(real) != 1 else ''})" if real
+                                 else "Batches ✓")
+
     def _refresh_qaqc(self, qa: Path) -> None:
         """The QA/QC tab from qaqc_summary.json: a bar per check and data source, and every failed check."""
         saved = qa / "qaqc_summary.json"
         report = qa / "qaqc_report.xlsx"
         if not saved.exists():
+            self._refresh_batches(None, qa)
             self.qa_bars.set_cells({})
             set_table(self.qa_failures, None)
             self.qa_failures_label.hide()
@@ -1786,6 +2154,7 @@ class GeochemPage(Page):
                 "(crm, element, value, unit).")
             return
         q = json.loads(saved.read_text())
+        self._refresh_batches(q, qa)
         cells = {}
         for check, what in (("crm", "CRM recovery"), ("blanks", "Blanks"), ("duplicates", "Duplicates")):
             for source in ("lab", "pxrf_calibrated", "pxrf_raw"):
@@ -1842,8 +2211,21 @@ class GeochemPage(Page):
                  if (tables / f"{name}.csv").exists()]
         self.summary.setText("<br>".join(parts) if parts else "No geochemistry yet: import pXRF or lab results.")
         self._refresh_qaqc(qa)
-        maps = sorted((cfg.path("field") / "maps").glob("soil_*_log10.png"), key=lambda p: p.stat().st_mtime) \
-            if (cfg.path("field") / "maps").exists() else []
-        self.map_card.note.setText(maps[-1].stem.replace("soil_", "").replace("_log10", "") + ", log10 ppm"
-                                   if maps else "one panel per target")
+        folder = cfg.path("field") / "maps"
+        maps = sorted([*folder.glob("soil_*_log10.png"), *folder.glob("soil_*_index.png")],
+                      key=lambda p: p.stat().st_mtime) if folder.exists() else []
+        note = "one panel per target"
+        if maps:
+            parts = maps[-1].stem.split("_")[1:]
+            note = f"{parts[0]}, log10 ppm" if parts[-1] == "log10" else f"index of {', '.join(parts[:-1])}"
+        self.map_card.note.setText(note)
         self.map.set_image(maps[-1] if maps else None)
+        self._loading = True
+        try:
+            self.pathfinders.setText(", ".join(cfg.field.pathfinders))
+            self.by_ground.setChecked(bool(cfg.field.anomaly_group_by))
+        finally:
+            self._loading = False
+        el = cfg.field.element or cfg.model.commodity
+        self.anomaly_note.setText(f"main element {el}" + (f"; ground type from ‘{cfg.field.anomaly_group_by}’"
+                                                          if cfg.field.anomaly_group_by else ""))

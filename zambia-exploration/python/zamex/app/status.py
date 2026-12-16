@@ -115,7 +115,7 @@ def geochemistry(cfg, cfg_path) -> StepStatus:
     counts = {label: len(pd.read_csv(tables / f"{name}.csv")) for name, label in
               (("pxrf_samples", "pXRF"), ("lab_assays", "lab")) if (tables / f"{name}.csv").exists()}
     maps = cfg.path("field") / "maps"
-    mapped = maps.exists() and any(maps.glob("soil_*_log10.png"))
+    mapped = maps.exists() and (any(maps.glob("soil_*_log10.png")) or any(maps.glob("soil_*_index.png")))
     if not counts and not mapped:
         return StepStatus(TODO, ["No pXRF or lab results yet"])
     lines = [" · ".join(f"{n:,} {label}" for label, n in counts.items()) or "Results in the hub",

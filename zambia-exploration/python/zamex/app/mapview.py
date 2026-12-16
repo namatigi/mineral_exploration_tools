@@ -39,8 +39,9 @@ from PySide6.QtWidgets import (
 
 #: band → (colour map, value range or None for the 2–98 % range of the data, label)
 BANDS = {"score": ("magma", (0.0, 1.0), "Score"), "uncertainty": ("viridis", None, "Uncertainty"),
-         "percentile": ("magma", (0.0, 100.0), "Percentile")}
-LAYERS = ("targets", "occurrences", "faults", "soil_anomalies")
+         "percentile": ("magma", (0.0, 100.0), "Percentile"), "sample_next": ("cividis", (0.0, 1.0), "Sample next")}
+LAYERS = ("targets", "occurrences", "faults", "soil_anomalies", "sample_next")
+POINT_COLOURS = {"occurrences": "#22d3ee", "soil_anomalies": "#f97316", "sample_next": "#facc15"}
 
 
 # ---- reading the project (no Qt) ---------------------------------------------------------------
@@ -58,7 +59,7 @@ def map_data(cfg) -> dict | None:
         if src.nodata is not None:
             arr[arr == src.nodata] = np.nan
         transform, crs = src.transform, str(src.crs or cfg.crs)
-    bands = dict(zip(("score", "uncertainty", "percentile"), arr))
+    bands = dict(zip(("score", "uncertainty", "percentile", "sample_next"), arr))  # sample_next: models since 2026-12
     data = {"bands": bands, "transform": transform, "crs": crs, "targets": None, "points": {}, "lines": {}}
 
     tpath = out / "targets.gpkg"
@@ -77,6 +78,12 @@ def map_data(cfg) -> dict | None:
                 data[kind][name] = layer.to_crs(crs) if layer.crs is not None else layer
     except Exception:  # noqa: BLE001  (the score map is still worth showing without the hub's layers)
         pass
+    nxt = out / "sample_next.gpkg"
+    if nxt.exists():
+        try:
+            data["points"]["sample_next"] = gpd.read_file(nxt, layer="sample_next").to_crs(crs)
+        except Exception:  # noqa: BLE001
+            pass
     return data
 
 
@@ -222,6 +229,9 @@ class BaseMap(QGraphicsView):
     def place_overlays(self):
         for w, corner in self._overlays:
             w.adjustSize()
+            lay = w.layout()
+            if lay is not None and lay.hasHeightForWidth():  # wrapped text: adjustSize() alone leaves it short
+                w.resize(w.width(), max(w.height(), lay.totalHeightForWidth(w.width())))
             x = 12 if corner.endswith("l") else self.width() - w.width() - 12
             w.move(x, 12)
 
@@ -332,7 +342,7 @@ class MapView(BaseMap):
         for name, gdf in data["lines"].items():
             self._add_lines(name, gdf)
         for name, gdf in data["points"].items():
-            self._add_points(name, gdf, "#22d3ee" if name == "occurrences" else "#f97316")
+            self._add_points(name, gdf, POINT_COLOURS.get(name, "#f97316"))
         if data["targets"] is not None:
             self._add_targets(data["targets"])
         t = data["transform"]
@@ -369,6 +379,7 @@ class MapView(BaseMap):
     def _add_points(self, name, gdf, colour):
         g = self._group(name, 3)
         marker = QPolygonF([QPointF(0, -5), QPointF(5, 4), QPointF(-5, 4)]) if name == "occurrences" else \
+            QPolygonF([QPointF(0, -6), QPointF(6, 0), QPointF(0, 6), QPointF(-6, 0)]) if name == "sample_next" else \
             QPolygonF([QPointF(-4, -4), QPointF(4, -4), QPointF(4, 4), QPointF(-4, 4)])
         for geom in gdf.geometry:
             if geom is None or geom.is_empty:

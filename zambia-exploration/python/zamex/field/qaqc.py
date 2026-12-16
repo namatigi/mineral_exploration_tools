@@ -12,7 +12,7 @@ from __future__ import annotations
 import math
 import re
 import warnings
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -155,6 +155,141 @@ def crm_check(
                 "certified_ppm": cert, "recovery_pct": recovery, "passed": bool(passed),
             })
     return _frame(rows, CRM_COLUMNS)
+
+
+CRM_BATCH_COLUMNS = ["crm", "element", "batch", "date", "n", "mean_recovery_pct", "status", "note"]
+
+
+def crm_by_batch(
+    crm: pd.DataFrame, batch_of: Mapping[str, str], order: Sequence[str] | None = None,
+    date_of: Mapping[str, str] | None = None, tolerance_pct: float = 20.0, warn_pct: float = 10.0,
+    trend_run: int = 5,
+) -> pd.DataFrame:
+    """CRM recovery batch by batch, so that a lab or an instrument drifting off its certified values is caught
+    while the season is still on, not when every sample has been assayed.
+
+    ``crm`` is a :func:`crm_check` table; ``batch_of`` maps sample_id → batch (a lab job, or a pXRF day);
+    ``order`` lists the batches in the order they were analysed (default: first appearance). Each batch's mean
+    recovery per CRM and element is checked against three rules, adapted from laboratory control charts
+    (Westgard rules) with ±``warn_pct`` playing the part of 2 standard deviations:
+
+    * ``outside``: the batch mean is beyond ±``tolerance_pct`` (the per-sample limit);
+    * ``drift``: two batches in a row more than ±``warn_pct`` off, on the same side;
+    * ``trend``: ``trend_run`` batches in a row, each higher than the last (or each lower).
+
+    Every CRM can pass the per-sample check while the batches creep steadily one way; the last two rules catch
+    that. Columns: crm, element, batch, date, n, mean_recovery_pct, status (ok / drift / trend / outside), note.
+    """
+    if crm is None or crm.empty:
+        return pd.DataFrame(columns=CRM_BATCH_COLUMNS)
+    t = crm.dropna(subset=["recovery_pct"]).copy()
+    ids = {normalise_sample_id(s): b for s, b in batch_of.items()}
+    t["batch"] = [ids.get(normalise_sample_id(s), "") for s in t["sample_id"]]
+    t = t[t["batch"].astype(str) != ""]
+    if t.empty:
+        return pd.DataFrame(columns=CRM_BATCH_COLUMNS)
+    seq = [b for b in (order or list(dict.fromkeys(t["batch"]))) if b in set(t["batch"])]
+    rank = {b: i for i, b in enumerate(seq)}
+    rows: list[dict[str, Any]] = []
+    for (name, el), g in t.groupby(["crm", "element"], sort=False):
+        means = g.groupby("batch")["recovery_pct"].agg(["mean", "size"])
+        series = sorted(means.index, key=lambda b: rank.get(b, len(rank)))
+        devs: list[float] = []
+        for b in series:
+            m, n = float(means.loc[b, "mean"]), int(means.loc[b, "size"])
+            dev = m - 100.0
+            devs.append(dev)
+            status, note = "ok", ""
+            if abs(dev) > tolerance_pct:
+                status, note = "outside", f"mean recovery {m:.0f} %: outside ±{tolerance_pct:g} %"
+            elif len(devs) >= 2 and abs(dev) > warn_pct and abs(devs[-2]) > warn_pct and dev * devs[-2] > 0:
+                way = "high" if dev > 0 else "low"
+                status, note = "drift", f"2 batches in a row more than {warn_pct:g} % {way}"
+            elif len(devs) >= trend_run:
+                last = np.diff(devs[-trend_run:])
+                if (last > 0).all() or (last < 0).all():
+                    way = "higher" if last[0] > 0 else "lower"
+                    status, note = "trend", f"{trend_run} batches in a row, each {way} than the last"
+            rows.append({"crm": name, "element": el, "batch": b, "date": (date_of or {}).get(b, ""), "n": n,
+                         "mean_recovery_pct": round(m, 1), "status": status, "note": note})
+    return pd.DataFrame(rows, columns=CRM_BATCH_COLUMNS)
+
+
+def batch_alerts(tables: Mapping[str, pd.DataFrame]) -> list[dict[str, Any]]:
+    """Every batch that broke a rule, as {source, crm, element, batch, status, mean_recovery_pct, note}."""
+    out = []
+    for source, table in tables.items():
+        if table is None or table.empty:
+            continue
+        for row in table[table["status"] != "ok"].to_dict("records"):
+            out.append({"source": source, **{k: row[k] for k in ("crm", "element", "batch", "status",
+                                                                  "mean_recovery_pct", "note")}})
+    return out
+
+
+def series_status(tables: Mapping[str, pd.DataFrame]) -> list[dict[str, Any]]:
+    """One line per source, CRM and element: how many batches broke a rule, and the latest one that did."""
+    out = []
+    for source, table in tables.items():
+        if table is None or table.empty:
+            continue
+        for (name, el), g in table.groupby(["crm", "element"], sort=False):
+            bad = g[g["status"] != "ok"]
+            last = bad.iloc[-1] if len(bad) else None
+            out.append({"source": source, "crm": name, "element": el, "batches": int(len(g)),
+                        "flagged": int(len(bad)), "status": "ok" if last is None else str(last["status"]),
+                        "latest": None if last is None else {k: last[k] for k in ("batch", "mean_recovery_pct",
+                                                                                   "note")}})
+    return out
+
+
+def crm_control_chart(path: str | Path, tables: Mapping[str, pd.DataFrame], tolerance_pct: float = 20.0,
+                      warn_pct: float = 10.0) -> Path | None:
+    """One small chart per source, CRM and element: mean recovery per batch against the ±warn and ±tolerance
+    lines, batches that broke a rule in red. Nothing is written when no source has two batches."""
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    series = [(source, key, g) for source, t in tables.items() if t is not None and not t.empty
+              for key, g in t.groupby(["crm", "element"], sort=False) if len(g) >= 2]
+    if not series:
+        return None
+    ncol = min(3, len(series))
+    nrow = -(-len(series) // ncol)
+    fig, axes = plt.subplots(nrow, ncol, figsize=(4.6 * ncol, 2.9 * nrow), squeeze=False)
+    for ax, (source, (name, el), g) in zip(axes.ravel(), series):
+        x = np.arange(len(g))
+        y = g["mean_recovery_pct"].to_numpy(dtype=float)
+        ax.axhspan(100 - warn_pct, 100 + warn_pct, color="#ecfdf5", zorder=0)
+        for level, style in ((100, ("#9ca3af", "-")), (100 + warn_pct, ("#d97706", "--")),
+                             (100 - warn_pct, ("#d97706", "--")), (100 + tolerance_pct, ("#dc2626", "-")),
+                             (100 - tolerance_pct, ("#dc2626", "-"))):
+            ax.axhline(level, color=style[0], linestyle=style[1], linewidth=0.8, zorder=1)
+        ax.plot(x, y, color="#44403c", linewidth=1.2, zorder=2)
+        bad = (g["status"] != "ok").to_numpy()
+        ax.scatter(x[~bad], y[~bad], s=22, color="#16a34a", zorder=3)
+        ax.scatter(x[bad], y[bad], s=30, color="#dc2626", zorder=4)
+        step = max(1, -(-len(x) // 10))  # at most about 10 labels
+        ax.set_xticks(x[::step])
+        ax.set_xticklabels([str(b)[-10:] for b in g["batch"].iloc[::step]], rotation=40, ha="right", fontsize=6.5)
+        lo = min(100 - tolerance_pct - 4, float(np.nanmin(y)) - 3)
+        hi = max(100 + tolerance_pct + 4, float(np.nanmax(y)) + 3)
+        ax.set_ylim(lo, hi)
+        ax.set_ylabel("recovery %", fontsize=7)
+        ax.tick_params(axis="y", labelsize=7)
+        ax.set_title(f"{source.replace('_', ' ')} · {name} · {el}", fontsize=8.5)
+    for ax in axes.ravel()[len(series):]:
+        ax.axis("off")
+    fig.suptitle(f"CRM recovery batch by batch (green band ±{warn_pct:g} %, red lines ±{tolerance_pct:g} %)",
+                 fontsize=10)
+    fig.tight_layout()
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(path, dpi=140)
+    plt.close(fig)
+    return path
 
 
 def blank_check(
@@ -320,6 +455,8 @@ def _style_sheet(ws: Any, df: pd.DataFrame, startrow: int = 0, failed: list[bool
         ws.column_dimensions[letter].width = max(ws.column_dimensions[letter].width or 0, width)
     if failed is None and "passed" in df.columns:
         failed = [not bool(ok) for ok in df["passed"].tolist()]
+    if failed is None and "status" in df.columns:  # batch tables: a batch that broke a rule
+        failed = [str(s) != "ok" for s in df["status"].tolist()]
     fill = PatternFill("solid", fgColor=_FAIL_FILL)
     for r, bad in enumerate(failed or [], start=startrow + 2):
         if bad:
