@@ -26,6 +26,7 @@ import pandas as pd  # noqa: E402
 from matplotlib.backends.backend_pdf import PdfPages  # noqa: E402
 from pyproj import Transformer  # noqa: E402
 
+from zamex import licences  # noqa: E402
 from zamex.config import Config  # noqa: E402
 from zamex.hub import Hub  # noqa: E402
 from zamex.model.explain import describe, drivers  # noqa: E402
@@ -124,6 +125,9 @@ def _map(ax, cfg: Config, hub: Hub, target, targets, margin_m: float, suggestion
     faults = _vector(hub, "faults", targets.crs)
     if faults is not None and len(faults):
         faults.plot(ax=ax, color="#e7e5e4", linewidth=0.8)
+    lic = _vector(hub, licences.LAYER, targets.crs)
+    if lic is not None and len(lic):
+        lic.boundary.plot(ax=ax, color="#f59e0b", linewidth=1.3, linestyle="--", label="your licences")
     targets.boundary.plot(ax=ax, color="#a8a29e", linewidth=0.6)
     gpd.GeoSeries([target.geometry], crs=targets.crs).boundary.plot(ax=ax, color="#22d3ee", linewidth=1.8)
     occ = _vector(hub, "occurrences", targets.crs)
@@ -153,6 +157,7 @@ def _page_one(pdf, cfg: Config, hub: Hub, t, targets, expl, rep, out: Path, sugg
              f"Peak score: {t['max_score']:.2f}" if "max_score" in t else "",
              f"Uncertainty (spread across bagging rounds): ±{unc:.2f}" if unc == unc else "",
              f"Known occurrences inside: {int(t.get('known_occurrences', 0) or 0)}",
+             f"Licence: {licences.status(t['licence'], t['in_licence_pct'])}" if "in_licence_pct" in t else "",
              f"Centre: {lat:.5f}, {lon:.5f} (lat, lon, WGS 84)"]
     ax_map = fig.add_axes([0.06, 0.47, 0.6, 0.43])
     _map(ax_map, cfg, hub, t, targets, 1500, suggestions)
@@ -284,9 +289,16 @@ def _soil_lines(cfg: Config, hub: Hub, t, crs) -> tuple[list[str], gpd.GeoDataFr
     return lines, mine, info
 
 
-def _steps(tid: str, drone: dict, soil: dict) -> list[str]:
-    """What to do next, from what has been done."""
+def _steps(tid: str, drone: dict, soil: dict, in_licence_pct: float | None = None) -> list[str]:
+    """What to do next, from what has been done (and, when the project has licences, how much of the target
+    is inside them)."""
     steps = []
+    if in_licence_pct is not None and in_licence_pct <= 0:
+        return [(f"{tid} is outside your licences: check who holds this ground on the Mining Cadastre map, and "
+                 "apply for it or approach the holder, before any work here.")]
+    if in_licence_pct is not None and in_licence_pct < 99.95:
+        steps.append(f"Only {in_licence_pct:.0f}% of {tid} is inside your licences; plans cover that part. Check "
+                     "who holds the rest before extending work there.")
     if not drone["plans"]:
         steps.append(f"Plan a drone magnetic survey (zamex plan-missions --targets {tid}).")
     elif drone["checks_ok"] is None:
@@ -321,7 +333,7 @@ def _page_two(pdf, cfg: Config, hub: Hub, t, targets, suggestions) -> None:
     _header(fig, cfg, t["target_id"], "follow-up: drone survey, soil sampling, QA/QC", 2)
     drone, drone_info = _drone_lines(cfg, hub, t, targets.crs)
     soil, samples, soil_info = _soil_lines(cfg, hub, t, targets.crs)
-    steps = _steps(t["target_id"], drone_info, soil_info)
+    steps = _steps(t["target_id"], drone_info, soil_info, t.get("in_licence_pct"))
     y = 0.905
     line_h = 0.0158
     for title, lines in (("Drone survey", drone), ("Soil sampling and geochemistry", soil)):
@@ -365,6 +377,11 @@ def target_report(cfg: Config, target_id: str, out_dir: Path | None = None) -> P
     targets = targets.reset_index(drop=True)
     if "rank" not in targets:
         targets["rank"] = np.arange(1, len(targets) + 1)
+    try:
+        lic = licences.load(cfg)
+    except Exception:  # noqa: BLE001 - an unreadable licence file leaves the licence lines out
+        lic = None
+    targets = licences.annotate(targets, lic)
     t = targets[targets["target_id"] == target_id].iloc[0]
     hub = Hub(cfg)
     expl = _read(out / "target_explanations.csv")

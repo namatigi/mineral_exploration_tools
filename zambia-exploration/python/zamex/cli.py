@@ -6,6 +6,7 @@ import argparse
 import json
 import sys
 import time
+from pathlib import Path
 
 from zamex import progress
 from zamex.config import Config
@@ -33,6 +34,10 @@ def _print_field_plan(r: dict) -> None:
           f"({r['background']} background), {r['field_duplicates']} field duplicates, "
           f"{r['crm_inserts']} CRM and {r['blank_inserts']} blank inserts; IDs {r['first_id']}–{r['last_id']}")
     print(r["by_target"].to_string(index=False))
+    if r.get("outside_licence"):
+        print(f"{r['outside_licence']} sites outside your licences were left out of the plan.")
+    for note in r.get("licence_notes", []):
+        print(f"WARNING: {note}")
     for k, v in r.get("files", {}).items():
         print(f"  {k:13s} {v}")
 
@@ -157,9 +162,61 @@ def _import_geosoft(cfg: Config, args) -> None:
           f"    - {{name: {r['name']}, path: {cfg_relative(cfg, r['raster'])}}}")
 
 
-def cfg_relative(cfg: Config, path) -> str:
-    from pathlib import Path
+def _print_licences(cfg: Config) -> None:
+    from zamex import licences
+    from zamex.model.targets import load_targets
 
+    lic = licences.load(cfg)
+    if lic is None:
+        print("No licences in this project yet. Add one with: zamex licence-add --corners FILE (or --file FILE)")
+        return
+    table = licences.describe(lic).drop(columns="days_left")
+    print(table.to_string(index=False))
+    tpath = cfg.path("outputs") / "targets.gpkg"
+    if tpath.exists():
+        t = load_targets(tpath, max_targets=10_000, prefer_new=False, licences=None)
+        cover = licences.target_cover(t, lic)
+        cover["status"] = [licences.status(a, b) for a, b in zip(cover["licence"], cover["in_licence_pct"])]
+        out = cover[cover["in_licence_pct"] < 99.95]
+        print(f"\nTargets: {int((cover['in_licence_pct'] >= 99.95).sum())} of {len(cover)} wholly inside your "
+              "licences" + (", the others:" if len(out) else "."))
+        if len(out):
+            print(out[["target_id", "status"]].to_string(index=False, header=False))
+    for note in licences.expiry_notes(lic):
+        print(f"WARNING: {note}")
+
+
+def _licence_add(cfg: Config, args) -> None:
+    from zamex import licences
+
+    try:
+        if args.file:
+            new = licences.read_file(args.file, args.layer, args.field, args.crs)
+            for col, value in (("licence", args.licence), ("holder", args.holder), ("type", args.type),
+                               ("expires", args.expires)):
+                if value:
+                    if col == "licence" and len(new) > 1:
+                        raise licences.LicenceError("--licence names one licence, but the file has "
+                                                    f"{len(new)}; their numbers come from the file")
+                    new[col] = licences._date_text(value) if col == "expires" else value
+            notes = []
+        else:
+            text = sys.stdin.read() if args.corners == "-" else Path(args.corners).read_text()
+            if not args.licence:
+                raise licences.LicenceError("give the licence number with --licence, e.g. 22270-HQ-LEL")
+            new, notes = licences.from_corners(text, args.crs, args.licence, args.holder or "", args.type or "",
+                                               args.expires or "")
+        saved = licences.save(cfg, new)
+    except (licences.LicenceError, FileNotFoundError) as e:
+        raise SystemExit(f"licence-add: {e}")
+    for note in notes:
+        print(f"  {note}")
+    print(f"Added {', '.join(new['licence'])}; the project has {len(saved)} licence{'s' if len(saved) != 1 else ''}"
+          f" ({cfg_relative(cfg, cfg.resolve(cfg.licences.path))}).\n")
+    _print_licences(cfg)
+
+
+def cfg_relative(cfg: Config, path) -> str:
     try:
         return Path(path).resolve().relative_to(cfg.root).as_posix()
     except ValueError:
@@ -234,6 +291,22 @@ def main(argv: list[str] | None = None) -> int:
     sx.add_argument("--cell", type=float, help="XYZ: cell size in metres (default: a quarter of the line spacing)")
     sx.add_argument("--radius", type=float, help="XYZ: search radius in metres (default: 0.75 x line spacing)")
     sx.add_argument("--name", help="layer name (default: from the file)")
+    sla = add("licence-add", "add a mining licence: drone and sampling plans stay inside your licences")
+    src = sla.add_mutually_exclusive_group(required=True)
+    src.add_argument("--corners", help="text file with the corner coordinates, one corner per line, as on the "
+                                       "licence ('-' reads them from the keyboard)")
+    src.add_argument("--file", help="boundary file (GeoPackage, shapefile, KML, GeoJSON), one or more licences")
+    sla.add_argument("--licence", help="licence number, e.g. 22270-HQ-LEL (needed with --corners)")
+    sla.add_argument("--holder", help="licence holder")
+    sla.add_argument("--type", help="e.g. 'Large-scale exploration licence'")
+    sla.add_argument("--expires", help="expiry date, YYYY-MM-DD")
+    sla.add_argument("--crs", help="--corners: datum or projection (default EPSG:4209, Arc 1950 latitude/longitude, "
+                                   "as the cadastre gives them; EPSG:4326 for WGS 84). --file: only if it has none")
+    sla.add_argument("--layer", help="--file: layer inside a GeoPackage")
+    sla.add_argument("--field", help="--file: column with the licence number (default: guessed)")
+    add("licences", "list the project's mining licences, the targets outside them and expiry warnings")
+    slr = add("licence-remove", "take a licence out of the project")
+    slr.add_argument("licence", nargs="+", help="licence number(s)")
 
     # ---- stage 2: field and soil ------------------------------------------
     sp = add("field-plan", "plan soil sampling over targets; write forms, QField/GPX files and QC schedule")
@@ -315,6 +388,8 @@ def main(argv: list[str] | None = None) -> int:
 
         table = plan_missions(cfg, home_lonlat=_parse_home(args.home), target_ids=args.targets)
         print(table.to_string(index=False))
+        for note in table.attrs.get("notes", []):
+            print(f"WARNING: {note}")
         print(f"Plans in {cfg.path('missions')}; read README.txt there before flying.")
     elif args.cmd == "s2-export":
         from zamex.satellite.gee import export_alteration
@@ -390,6 +465,18 @@ def main(argv: list[str] | None = None) -> int:
                   f"{r['rtp_raster']}")
     elif args.cmd == "import-geosoft":
         _import_geosoft(cfg, args)
+    elif args.cmd == "licence-add":
+        _licence_add(cfg, args)
+    elif args.cmd == "licences":
+        _print_licences(cfg)
+    elif args.cmd == "licence-remove":
+        from zamex import licences
+
+        try:
+            left = licences.remove(cfg, args.licence)
+        except licences.LicenceError as e:
+            raise SystemExit(f"licence-remove: {e}")
+        print(f"Removed {', '.join(args.licence)}; {len(left)} licence{'s' if len(left) != 1 else ''} left.")
 
     elif args.cmd == "field-plan":
         from zamex.field.design import plan_soil_sampling

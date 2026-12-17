@@ -148,6 +148,13 @@ def _check_the_map(win, cfg, monkeypatch):
     top = expl[expl["target_id"] == ids[0]].nlargest(1, "contribution").iloc[0]
     assert "Why it scores high" in why and top["label"] in why and f"+{top['contribution']:.2f}" in why
     assert "main drivers" in pros.targets.model().frame().columns
+    # the demo licence: drawn on the map, and each target's licence cover in the table and on its card
+    assert "licences" in m.groups and pros.layer_boxes["licences"].isEnabled() and pros.layer_boxes["licences"].isChecked()
+    words = pros.targets.model().frame().set_index("target_id")["licence"]
+    assert all(w == "DEMO-HQ-LEL" or w.endswith("% in DEMO-HQ-LEL") or w == "outside" for w in words)
+    card = pros.pop_detail.text()
+    assert ("Inside DEMO-HQ-LEL" in card) if words[ids[0]] == "DEMO-HQ-LEL" else ("Outside your licences" in card
+                                                                                   or "% inside" in card)
     assert pros.band_group.button(3).isEnabled() and pros.layer_boxes["sample_next"].isEnabled()
     assert not pros.layer_boxes["sample_next"].isChecked() and "sample_next" in m.groups
     pros.band_group.button(3).click()
@@ -489,6 +496,58 @@ def test_model_options_on_the_prospectivity_page(tmp_path, monkeypatch):
     win._job = None
     win._set_enabled()
     assert page.bags.isEnabled()
+
+
+def test_project_page_adds_and_removes_a_licence(tmp_path, monkeypatch):
+    """'Add licence…' on the Project page: the corners as on the licence, with a live preview, or a boundary
+    file; then the licence card lists it, and 'Remove' takes it out again."""
+    import geopandas as gpd
+    from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QMessageBox
+    from shapely.geometry import box
+
+    from zamex import licences
+    from zamex.app import pages
+    from zamex.app.licencedialog import LicenceDialog
+    from zamex.app.window import MainWindow
+
+    app = QApplication.instance() or QApplication([])
+    app.setOrganizationName("zamex-test")
+    cfg = proj.create_project(tmp_path / "P", "Licences", (27.6, -12.7, 28.0, -12.3), resolution_m=500)
+    dlg = LicenceDialog()
+    ok = dlg.buttons.button(QDialogButtonBox.StandardButton.Ok)
+    assert not ok.isEnabled() and "corner coordinates" in dlg.preview.text()
+    dlg.corners.setPlainText("Corner Latitude Longitude\n1 12°24'36\"S 27°51'00\"E\n2 12°24'36\"S 27°54'00\"E\n"
+                             "3 12°27'00\"S 27°54'00\"E\n4 12°27'00\"S 27°51'00\"E\n")
+    assert not ok.isEnabled() and "licence number" in dlg.preview.text()
+    dlg.number.setText("22270-HQ-LEL")
+    assert ok.isEnabled() and "4 corners" in dlg.preview.text() and "720 cadastre units" in dlg.preview.text()
+    assert "6-second cadastre grid" in dlg.preview.text()
+    dlg.datum.setCurrentIndex(dlg.datum.findData("EPSG:20935"))
+    assert not ok.isEnabled() and "map projection" in dlg.preview.text()
+    dlg.datum.setCurrentIndex(0)
+    shp = tmp_path / "two.gpkg"
+    gpd.GeoDataFrame({"LIC_NO": ["A", "B"]}, geometry=[box(27.7, -12.6, 27.75, -12.55), box(27.8, -12.6, 27.85, -12.55)],
+                     crs="EPSG:4326").to_file(shp)
+    dlg.tabs.setCurrentIndex(1)
+    dlg.set_file(str(shp))
+    assert dlg.field.currentData() == "LIC_NO" and ok.isEnabled() and "<b>A, B</b>" in dlg.preview.text()
+    dlg.tabs.setCurrentIndex(0)
+    assert dlg.result_gdf["licence"].tolist() == ["22270-HQ-LEL"]
+
+    dlg.exec = lambda: QDialog.DialogCode.Accepted
+    monkeypatch.setattr(pages, "LicenceDialog", lambda parent: dlg)
+    monkeypatch.setattr(pages.QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.StandardButton.Yes))
+    win = MainWindow(project=cfg)
+    page = win.pages["Project & data"]
+    win.show_page("Project & data")
+    assert page.lic_table.isHidden() and "portals.landfolio.com" in page.lic_note.text()
+    page.add_licence()
+    assert page.lic_table.model().frame()["licence"].tolist() == ["22270-HQ-LEL"] and not page.lic_table.isHidden()
+    assert proj.read_config(cfg)["licences"]["path"] == licences.PROJECT_FILE
+    assert "Licence 22270-HQ-LEL added" in win.console.toPlainText()
+    page.remove_licence()
+    assert page.lic_table.isHidden() and licences.load(Config.load(cfg)) is None
+    win.close()
 
 
 def test_add_data_dialog_grids_geosoft_line_data(tmp_path, monkeypatch):

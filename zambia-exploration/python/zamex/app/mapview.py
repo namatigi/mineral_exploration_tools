@@ -1,6 +1,6 @@
 """The interactive prospectivity map: drag to pan, scroll to zoom, switch between the score, uncertainty and
-percentile bands of ``prospectivity.tif``, show or hide targets, known occurrences, faults and soil anomalies,
-and click a target. It draws what the model already wrote; it changes nothing.
+percentile bands of ``prospectivity.tif``, show or hide targets, known occurrences, faults, soil anomalies and
+the project's mining licences, and click a target. It draws what the model already wrote; it changes nothing.
 
 Scene coordinates are the project's map coordinates with the y axis flipped (x = easting, y = -northing), so
 north is up. Lines and markers keep their size on screen at any zoom."""
@@ -40,8 +40,9 @@ from PySide6.QtWidgets import (
 #: band → (colour map, value range or None for the 2–98 % range of the data, label)
 BANDS = {"score": ("magma", (0.0, 1.0), "Score"), "uncertainty": ("viridis", None, "Uncertainty"),
          "percentile": ("magma", (0.0, 100.0), "Percentile"), "sample_next": ("cividis", (0.0, 1.0), "Sample next")}
-LAYERS = ("targets", "occurrences", "faults", "soil_anomalies", "sample_next")
+LAYERS = ("targets", "occurrences", "faults", "soil_anomalies", "sample_next", "licences")
 POINT_COLOURS = {"occurrences": "#22d3ee", "soil_anomalies": "#f97316", "sample_next": "#facc15"}
+LICENCE_COLOUR = "#fbbf24"
 
 
 # ---- reading the project (no Qt) ---------------------------------------------------------------
@@ -60,11 +61,19 @@ def map_data(cfg) -> dict | None:
             arr[arr == src.nodata] = np.nan
         transform, crs = src.transform, str(src.crs or cfg.crs)
     bands = dict(zip(("score", "uncertainty", "percentile", "sample_next"), arr))  # sample_next: models since 2026-12
-    data = {"bands": bands, "transform": transform, "crs": crs, "targets": None, "points": {}, "lines": {}}
+    data = {"bands": bands, "transform": transform, "crs": crs, "targets": None, "points": {}, "lines": {},
+            "licences": None}
 
+    from zamex import licences
+
+    try:
+        lic = licences.load(cfg)
+        data["licences"] = lic.to_crs(crs) if lic is not None else None
+    except Exception:  # noqa: BLE001  (an unreadable licence file: the map is still worth showing)
+        lic = None
     tpath = out / "targets.gpkg"
     if tpath.exists():
-        targets = gpd.read_file(tpath, layer="targets").to_crs(crs)
+        targets = licences.annotate(gpd.read_file(tpath, layer="targets").to_crs(crs), lic)
         if len(targets):
             targets["mean_uncertainty"] = [_mean_inside(bands["uncertainty"], transform, g) for g in targets.geometry]
         data["targets"] = targets
@@ -115,7 +124,7 @@ def _path(geom) -> QPainterPath:
     polys = getattr(geom, "geoms", [geom])
     for poly in polys:
         for ring in [poly.exterior, *poly.interiors]:
-            pts = [QPointF(x, -y) for x, y in ring.coords]
+            pts = [QPointF(x, -y) for x, y, *_ in ring.coords]
             path.addPolygon(QPolygonF(pts))
             path.closeSubpath()
     return path
@@ -343,6 +352,8 @@ class MapView(BaseMap):
             self._add_lines(name, gdf)
         for name, gdf in data["points"].items():
             self._add_points(name, gdf, POINT_COLOURS.get(name, "#f97316"))
+        if data.get("licences") is not None and len(data["licences"]):
+            self._add_licences(data["licences"])
         if data["targets"] is not None:
             self._add_targets(data["targets"])
         t = data["transform"]
@@ -375,6 +386,17 @@ class MapView(BaseMap):
                 item.setPen(_cosmetic("#e2e8f0", 1.2))
                 g.addToGroup(item)
         g.setOpacity(0.55)
+
+    def _add_licences(self, lic):
+        g = self._group("licences", 1.5)
+        for row in lic.itertuples():
+            if row.geometry is None or row.geometry.is_empty:
+                continue
+            item = QGraphicsPathItem(_path(row.geometry))
+            item.setPen(_cosmetic(LICENCE_COLOUR, 1.8, Qt.PenStyle.DashDotLine))
+            g.addToGroup(item)
+            b = row.geometry.bounds
+            g.addToGroup(map_label(row.licence, b[0], b[3], LICENCE_COLOUR))
 
     def _add_points(self, name, gdf, colour):
         g = self._group(name, 3)

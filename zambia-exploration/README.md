@@ -39,6 +39,7 @@ zambia-exploration/
 │   ├── mission.py      targets → drone survey plans (QGC .waypoints) + geofence CSVs
 │   ├── drone.py        flight logs → hub; drone sensor surveys → gridded GeoTIFFs
 │   ├── geosoft.py      Geosoft/Oasis montaj grids (.grd, .gxf) and XYZ line data
+│   ├── licences.py     mining licences: corner coordinates or boundary files; plans stay inside them
 │   ├── field/          stage 2: schema, sample IDs, sampling plans, forms, field import,
 │   │                   pXRF/lab import, QA/QC, soil anomalies
 │   ├── demo/           synthetic Copperbelt-style data
@@ -58,7 +59,7 @@ zamex Desktop is a window over everything below, for geologists and field teams 
 | Page | What you do there |
 |---|---|
 | Start | Run the demo (a synthetic project), create a new project, open a recent one |
-| Project & data | Set the study area and commodity; **Add data file…** copies a map, grid or occurrence list into the project and registers it, asking which column holds what. It also takes Geosoft grids (`.grd`, `.gxf`) and grids Geosoft XYZ line data. See what's loaded in the data hub. **Sentinel-2:** **Start Earth Engine export** (`s2-export`) and **Compute indices from download…** (`s2-indices`), which also adds iron oxide, clay/hydroxyl and NDVI to the data layers. **Coverage:** how much of the study area each grid and map covers (the model learns only where a layer has data), the known occurrences of the commodity inside it, and the faults; click a layer to see its footprint |
+| Project & data | Set the study area and commodity; **Add data file…** copies a map, grid or occurrence list into the project and registers it, asking which column holds what. It also takes Geosoft grids (`.grd`, `.gxf`) and grids Geosoft XYZ line data. See what's loaded in the data hub. **Mining licences:** add yours from the corner coordinates on the licence or a boundary file, see their area and expiry, and which targets fall outside them ([details](#mining-licences)). **Sentinel-2:** **Start Earth Engine export** (`s2-export`) and **Compute indices from download…** (`s2-indices`), which also adds iron oxide, clay/hydroxyl and NDVI to the data layers. **Coverage:** how much of the study area each grid and map covers (the model learns only where a layer has data), the known occurrences of the commodity inside it, and the faults; click a layer to see its footprint |
 | Prospectivity | Load data → build features → train. **Model options:** random forest or XGBoost (offered only when installed with `pip install '.[xgboost]'`; the installers leave it out), the number of bagging rounds, and **Learn from soil anomalies**. Model quality, what the model was trained with (and a note when the options have changed since), and the ranked targets. **Interactive map:** drag to pan, scroll to zoom; switch between score, uncertainty, percentile and **sample next** (where new samples would teach the model most); show or hide targets, known occurrences, faults, soil anomalies and the suggested sample sites. Click a target (or its row) for its area, score and uncertainty, **why it scores high** (the three inputs that raise its score most, e.g. "distance to the ore shale contact 200 m, closer than 89 % of the area"), to plan a drone survey or soil sampling over it, and **Report (PDF)**. Earlier plans are kept, but a soil plan is only redone after asking, because its sample IDs would be numbered again. Plans made before the last training are marked as out of date. **Validate…** checks the model on deposits it was not shown: each known deposit left out in turn, or trained on earlier discoveries and tested on later ones; the **Validation** tab shows how high each one ranked |
 | Drone survey | Flight plans per target, **Check flight plans** (the same safety checks as `zamex-gcs`), and a ready-to-copy `zamex-gcs fly` command. The **Checks** column shows each target's result (✓ 4/4, ✖ 3/4, or out of date once a plan changes); a failing plan is named with the reason, and Drone survey shows a count in the sidebar |
 | Drone data | **Import flight logs…** (`ingest-flight`) and **Grid a sensor survey…** (`grid-drone`, asking which column to grid and, for magnetometer data, which corrections to apply: base-station diurnal file, heading, line levelling, reduction to the pole); the flights, flights logged per target against the plans, and each gridded survey's map |
@@ -163,7 +164,7 @@ Ask the GSD which channels (magnetics, radiometrics (K, Th), gravity) each airbo
 
 **Other sources worth checking** (not model layers yet)
 
-- **Mining licences:** the public licence map at <https://portals.landfolio.com/Zambia/> needs no login. Applications go through <https://portal.miningcadastre.com>. Check targets against current licences before planning drone or field work. The system was offline for a while in mid-2025.
+- **Other licences:** the public licence map at <https://portals.landfolio.com/Zambia/> needs no login and shows who holds the ground around yours. Applications go through <https://portal.miningcadastre.com>. The system was offline for a while in mid-2025. Your own licences go into the project: see [Mining licences](#mining-licences).
 - **GSD public GIS data portal:** <https://ngdr.gsb.gov.zm> serves spatial mining data. Its contents have not been checked against zamex.
 - **National geoportal (ZNSDI):** [launched in June 2026](https://spaceinafrica.com/2026/06/18/zambia-launches-national-spatial-data-infrastructure-policy-and-geoportal-built-on-open-source-software/) by the Smart Zambia Institute for general national spatial data.
 - **Regional geochemistry:** the national low-density stream-sediment survey at 1:1M, by the GSD with the China Geological Survey ([example study](https://www.frontiersin.org/articles/10.3389/feart.2024.1454929/full)). Ask the GSD for the data. Some 1960s reconnaissance stream-sediment maps are catalogued by the [Royal Museum for Central Africa](https://geocatalogue.africamuseum.be/geonetwork/srv/api/records/BE-RMCA-EARTHS-001078).
@@ -192,6 +193,37 @@ Airborne magnetic, radiometric and gravity surveys are usually delivered in Geos
 - **Line data gridding:** the cell size defaults to a quarter of the line spacing and the search radius to 0.75 × the line spacing, both measured from the data (tie lines are ignored). Override them with `--cell` and `--radius`. The gridding is inverse-distance weighting (the Rust kernel used for drone data), which can leave a slight striped texture along the lines. For final interpretation maps, prefer the contractor's grids, which are usually minimum-curvature.
 - **Rotated grids** are resampled to north-up when converted to GeoTIFF. Used directly as layers, they go straight onto the model grid.
 - **Checked against real files:** the reader decodes the Oasis montaj test grids from the harmonica project (every storage type, compressed and rotated) and Geosoft's own example grids, matching the minimum and maximum Oasis montaj stored with them. To run those checks, download the samples listed in `tests/test_geosoft.py` to `data/samples/geosoft/`; without them those tests are skipped.
+
+### Mining licences
+
+Add your licences, and zamex keeps the follow-up work on your ground:
+
+- **Targets** are marked inside, partly inside or outside your licences: on the desktop map (amber outlines), on each target's card, in the targets table and in the PDF report. The model itself still learns from the whole study area.
+- **Drone surveys** cover only the part of a target inside the licences. Where the boundary cuts a target with a notch or a hole (ground someone else holds), the survey is split into pieces, so that no survey line crosses that ground. Surveys launch from inside the licences, and every waypoint is checked against the licences plus room to turn.
+  - The turns at the ends of the lines can still cross the boundary by up to the overshoot (100 m by default).
+  - Flights to and from the lines, and between pieces, can cross other ground without surveying it. `m_outside_licence` in `mission_summary.csv` says how far; it is 0 for most targets.
+- **Soil sampling** leaves out sites outside the licences and says how many. Background control sites are picked inside them too.
+- **Picking targets automatically** (the top five) skips targets with no ground inside your licences. Asking for one by number refuses it with a reason. To plan outside anyway, set `stay_in_licence: false` under `survey:` or `field:`.
+- **Expiry:** licences that have expired or expire within 90 days are flagged when planning and on the Project page.
+
+A Zambian licence boundary is fixed by its **cadastral coordinates**. These are latitude and longitude in degrees, minutes and seconds on the **Arc 1950** datum, with every corner on the 6-second cadastre grid. A cadastre unit is 6″ × 6″, about 3.34 ha. The licence document and the cadastre list them. Type or paste them as they are written:
+
+```bash
+.venv/bin/zamex licence-add --licence 22270-HQ-LEL --corners corners.txt --expires 2029-03-31 \
+    --type "Large-scale exploration licence" --holder "Kafue Minerals Ltd"
+.venv/bin/zamex licence-add --file licences.shp        # or a boundary file, one polygon per licence
+.venv/bin/zamex licences                               # area, cadastre units, expiry, targets outside
+.venv/bin/zamex licence-remove 22270-HQ-LEL
+```
+
+`corners.txt` has one corner per line. Any of these styles works: `1  12°24'36"S  27°51'00"E`, `12 24 36 S 27 51 00 E`, `-12.41, 27.85`, or eastings and northings with `--crs EPSG:20935`.
+
+- **Datum:** degrees are read as Arc 1950 unless you say otherwise (`--crs EPSG:4326` for WGS 84). It matters: the same numbers on the two datums land about 150 m apart. The conversion uses the Arc 1950 parameters published for Zambia, which are good to about 40 m.
+- **Checks:** zamex reports corners that are not on the 6-second grid, as a sign of a typing mistake. It also reports the area in hectares and cadastre units, to compare with the licence.
+- **Where they are kept:** `data/raw/licences/licences.gpkg`, with `licences:` added to the config automatically. That file is what counts, so edits to it apply at once. The data hub keeps a copy for the catalogue. If the config names a licence file that is missing, planning stops with an error rather than going ahead without the limits.
+- **Your own boundary file:** `licences:` can point straight at a GeoPackage, shapefile or KML you maintain. Use `field:` to name its licence-number column if zamex doesn't guess it. zamex then reads that file but never rewrites it.
+- **In zamex Desktop:** use **Project & data → Mining licences → Add licence…**. It has the same two ways in, with a live preview of what was understood.
+- **The demo** has one synthetic licence, `DEMO-HQ-LEL`. It is far larger than any real licence, so that it covers most of the demo area. It leaves the north-east out, so a few targets fall outside it.
 
 ## How the model works
 
@@ -506,5 +538,6 @@ Only ArduPilot Copter is supported. PX4 and fixed-wing aircraft use different fl
   - the field forms inside the ODK Collect, Kobo and QField apps on a phone;
   - pXRF parsers against real exports from your instruments (formats vary by firmware);
   - Geosoft import against real Zambian survey deliveries. Grids are checked against files written by Oasis montaj, but XYZ line data only against files written to the format description (exports vary in their header lines);
+  - licence corner lists against real licence documents and cadastre exports. The Arc 1950 datum and the 6-second grid follow the 2016 General Regulations; check that current documents still use them;
   - zamex-gcs on a real aircraft after SITL.
 - **The QField project on a phone:** it is verified in desktop QGIS 3.44, offline basemap included, but not yet in the QField app. That includes the automatic GPS fields and the camera.
