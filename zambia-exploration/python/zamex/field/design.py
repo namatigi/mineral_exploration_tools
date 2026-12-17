@@ -24,6 +24,7 @@ import pandas as pd
 from pyproj import Transformer
 
 from zamex import kernels
+from zamex import licences as lic_mod
 from zamex.config import Config
 from zamex.field import forms
 from zamex.field.ids import make_sample_id
@@ -49,9 +50,9 @@ def _target_sites(cfg: Config, targets: gpd.GeoDataFrame) -> list[dict]:
     return rows
 
 
-def _background_sites(cfg: Config, targets: gpd.GeoDataFrame, n: int, seed: int) -> list[dict]:
+def _background_sites(cfg: Config, targets: gpd.GeoDataFrame, n: int, seed: int, whole=None) -> list[dict]:
     """Sites in the lower half of the prospectivity ranking, well away from
-    targets and known occurrences."""
+    targets and known occurrences (and inside the licences, when ``whole`` is given)."""
     prosp = cfg.path("outputs") / "prospectivity.tif"
     if n <= 0 or not prosp.exists():
         return []
@@ -59,6 +60,8 @@ def _background_sites(cfg: Config, targets: gpd.GeoDataFrame, n: int, seed: int)
     rank = read_raster(prosp)[0][2]
     X, Y = grid.cell_centers()
     ok = np.isfinite(rank) & (rank < 0.5)
+    if whole is not None:
+        ok &= lic_mod.inside(X.ravel(), Y.ravel(), whole).reshape(ok.shape)
     keep_out = targets.geometry.buffer(500).union_all()
     hub = Hub(cfg)
     if hub.has_vector("occurrences"):
@@ -79,10 +82,18 @@ def _background_sites(cfg: Config, targets: gpd.GeoDataFrame, n: int, seed: int)
 def plan_soil_sampling(cfg: Config, target_ids: list[str] | None = None, write: bool = True) -> dict:
     """Plan soil sampling for the selected targets; write field files and the hub layer."""
     fs = cfg.field
-    targets = load_targets(cfg.path("outputs") / "targets.gpkg", target_ids, fs.max_targets, fs.prefer_new_targets)
-    sites = _target_sites(cfg, targets) + _background_sites(cfg, targets, fs.background_samples, cfg.model.random_state)
+    lic = lic_mod.load(cfg) if fs.stay_in_licence else None
+    whole = lic_mod.union(lic)
+    targets = load_targets(cfg.path("outputs") / "targets.gpkg", target_ids, fs.max_targets, fs.prefer_new_targets,
+                           licences=lic)
+    sites = _target_sites(cfg, targets)
+    keep = lic_mod.inside([p["x"] for p in sites], [p["y"] for p in sites], whole)
+    outside_licence = int((~keep).sum())
+    sites = [p for p, k in zip(sites, keep) if k]
+    sites += _background_sites(cfg, targets, fs.background_samples, cfg.model.random_state, whole)
     if not sites:
-        raise ValueError("the plan has no sample sites; check the spacings and targets")
+        raise ValueError("the plan has no sample sites; check the spacings and targets"
+                         + (" (and your licences)" if whole is not None else ""))
 
     n = fs.first_sample_number
     planned: list[dict] = []
@@ -123,7 +134,8 @@ def plan_soil_sampling(cfg: Config, target_ids: list[str] | None = None, write: 
                "background": int((gdf["target_id"] == BACKGROUND).sum()),
                "crm_inserts": int((qc["qc_type"] == "crm").sum()), "blank_inserts": int((qc["qc_type"] == "blank").sum()),
                "first_id": gdf["sample_id"].iloc[0], "last_id": (qc["sample_id"].iloc[-1] if len(qc) else gdf["sample_id"].iloc[-1]),
-               "by_target": by_target}
+               "by_target": by_target, "outside_licence": outside_licence,
+               "licence_notes": lic_mod.expiry_notes(lic)}
     if not write:
         summary["planned"], summary["qc_inserts"] = gdf, qc
         return summary

@@ -130,6 +130,7 @@ class FieldSettings:
     anomaly_group_by: str = "horizon"  # form field giving the ground type; "" = one threshold for all ground
     min_group_samples: int = 15  # ground types with fewer usable samples use the statistics of all samples
     grid_cell_m: float = 25.0
+    stay_in_licence: bool = True  # with licences: sites outside them are left out of the plan
 
 
 @dc.dataclass
@@ -152,6 +153,9 @@ class SurveySettings:
     #: (zamex grid-drone --rtp). From the NOAA or BGS magnetic field calculators; blank = not set.
     mag_inclination_deg: float | None = None
     mag_declination_deg: float | None = None
+    #: With licences (``licences:``): survey only the part of each target inside them, check every waypoint
+    #: against them (plus room to turn), and pick targets that have ground inside them.
+    stay_in_licence: bool = True
 
 
 @dc.dataclass
@@ -174,6 +178,8 @@ class Config:
     field: FieldSettings
     features: FeatureSettings = dc.field(default_factory=FeatureSettings)
     postgis_url: str | None = None
+    #: The project's mining licences (zamex.licences): drone and sampling plans stay inside them.
+    licences: LayerSpec | None = None
 
     @classmethod
     def load(cls, path: str | Path, overrides: dict | None = None) -> "Config":
@@ -227,6 +233,7 @@ class Config:
             field=_from_dict(FieldSettings, raw.get("field", {}), "field"),
             features=_from_dict(FeatureSettings, raw.get("features") or {}, "features"),
             postgis_url=hub.get("postgis_url"),
+            licences=LayerSpec.from_dict(raw["licences"], "licences") if raw.get("licences") else None,
         )
 
     def resolve(self, p: str | Path) -> Path:

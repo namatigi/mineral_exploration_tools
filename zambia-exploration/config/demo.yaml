@@ -59,6 +59,11 @@ layers:
     year_field: year                # discovery year: `zamex validate --by year`
     source: synthetic stand-in for GSD mineral occurrence records
 
+licences:                         # mining licences: drone and sampling plans stay inside them
+  path: data/demo/raw/licences/licences.gpkg   # written from the corner list, as on a licence (Arc 1950)
+  layer: licences
+  source: synthetic stand-in for a licence from the Zambia Mining Cadastre
+
 features:                         # geology-aware inputs (K/Th from k_pct and th_ppm comes by default)
   unit_contacts:
     ore_shale: ore shale          # distance to the contacts of the Lower Roan ore-shale host

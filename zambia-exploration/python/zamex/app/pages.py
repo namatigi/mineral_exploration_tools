@@ -35,6 +35,7 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QMessageBox,
     QPushButton,
+    QScrollArea,
     QSizePolicy,
     QSpinBox,
     QSplitter,
@@ -45,11 +46,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from zamex import geosoft, progress
+from zamex import geosoft, licences, progress
 from zamex.app import project as proj
 from zamex.app import plancheck, status, theme
 from zamex.app.resources import access_hint, default_projects_dir, gcs_binary
 from zamex.app.coverage import coverage
+from zamex.app.licencedialog import LicenceDialog
 from zamex.app.mapview import MapView, map_data
 from zamex.app.sitemap import PROBLEM_COLOURS, STATUS_COLOURS, SiteMap, site_data
 from zamex.app.status import S2_INDICES
@@ -69,6 +71,21 @@ def _read_layer(path, layer, columns=None) -> pd.DataFrame | None:
 
     df = pd.DataFrame(gpd.read_file(path, layer=layer).drop(columns="geometry"))
     return df[[c for c in columns if c in df.columns]] if columns else df
+
+
+def _licence_words(cfg, targets_path) -> dict[str, str]:
+    """Each target's licence cover in a few words ("22270-HQ-LEL", "60% in …", "outside"); empty when the
+    project has no licences or they can't be read (the Project page says why)."""
+    import geopandas as gpd
+
+    try:
+        lic = licences.load(cfg)
+        if lic is None:
+            return {}
+        cover = licences.target_cover(gpd.read_file(targets_path, layer="targets"), lic)
+    except Exception:  # noqa: BLE001
+        return {}
+    return {r.target_id: licences.status(r.licence, r.in_licence_pct, short=True) for r in cover.itertuples()}
 
 
 S2_FOLDER = "data/raw/satellite"  # where `zamex s2-indices` writes them by default
@@ -374,9 +391,17 @@ class ProjectPage(Page):
         ll.setContentsMargins(0, 0, 0, 0)
         ll.setSpacing(10)
         ll.addWidget(area)
+        ll.addWidget(self._licence_card())
         ll.addWidget(self._satellite_box())
         ll.addStretch(1)
-        split.addWidget(left)
+        scroll = QScrollArea()  # on a short screen the column scrolls rather than squashing the forms
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; }")
+        scroll.setWidget(left)
+        scroll.setMinimumWidth(left.minimumSizeHint().width() + scroll.verticalScrollBar().sizeHint().width())
+        split.addWidget(scroll)
 
         right = QWidget()
         rl = QVBoxLayout(right)
@@ -393,6 +418,112 @@ class ProjectPage(Page):
         split.setSizes([400, 760])
         split.setChildrenCollapsible(False)
         self.layout_.addWidget(split, 1)
+
+    def _licence_card(self) -> Card:
+        card = Card("Mining licences", "drone flights and soil sampling stay inside them")
+        self.lic_table = table()
+        self.lic_table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        card.body.addWidget(self.lic_table)
+        foot = QVBoxLayout()
+        foot.setContentsMargins(12, 4, 12, 10)
+        self.lic_note = QLabel()
+        self.lic_note.setWordWrap(True)
+        self.lic_note.setOpenExternalLinks(True)
+        foot.addWidget(self.lic_note)
+        row = QHBoxLayout()
+        add = self.win.button("Add licence…", self.add_licence)
+        add.setToolTip("From the corner coordinates on the licence, or a boundary file")
+        self.lic_remove = self.win.button("Remove", self.remove_licence)
+        row.addWidget(add)
+        row.addWidget(self.lic_remove)
+        row.addStretch(1)
+        foot.addLayout(row)
+        card.body.addLayout(foot)
+        return card
+
+    def _refresh_licences(self, cfg) -> None:
+        try:
+            lic = licences.load(cfg)
+        except Exception as e:  # noqa: BLE001 - a broken licence file is reported, not fatal
+            set_table(self.lic_table, None)
+            self.lic_note.setText(f"<span style='color:{theme.BAD}'>Can't read the licences: {e}</span>")
+            self.lic_remove.setEnabled(False)
+            return
+        if lic is None:
+            set_table(self.lic_table, None)
+            self.lic_table.hide()
+            self.lic_note.setText(
+                "Add your licence boundaries so drone surveys and soil sampling stay on your ground, and targets "
+                "outside them are flagged. Licences are on the public cadastre map: "
+                "<a href='https://portals.landfolio.com/Zambia/'>portals.landfolio.com/Zambia</a>.")
+            self.lic_remove.setEnabled(False)
+            return
+        self.lic_table.show()
+        d = licences.describe(lic)
+        d["expires"] = [e if not e else e + (" (expired)" if left < 0 else f" ({int(left)} days)" if left <= 365
+                                             else "") for e, left in zip(d["expires"], d["days_left"].fillna(1e9))]
+        set_table(self.lic_table, d[["licence", "type", "area_ha", "expires"]].rename(
+            columns={"area_ha": "area (ha)"}))
+        rows = min(len(d), 4)  # as tall as its rows, up to four; more scroll
+        self.lic_table.setFixedHeight(self.lic_table.horizontalHeader().sizeHint().height() + 2
+                                      + rows * self.lic_table.verticalHeader().defaultSectionSize())
+        lines = [f"<span style='color:{theme.BAD if 'expired' in n else theme.WARN}'>{n}</span>"
+                 for n in licences.expiry_notes(lic)]
+        tpath = cfg.path("outputs") / "targets.gpkg"
+        if tpath.exists():
+            import geopandas as gpd
+
+            cover = licences.target_cover(gpd.read_file(tpath, layer="targets"), lic)
+            out = cover[cover["in_licence_pct"] <= 0]["target_id"].tolist()
+            part = cover[(cover["in_licence_pct"] > 0) & (cover["in_licence_pct"] < 99.95)]["target_id"].tolist()
+            if out or part:
+                lines.append(", ".join(filter(None, [
+                    f"{len(out)} target{'s' if len(out) != 1 else ''} outside ({', '.join(out[:6])}"
+                    f"{'…' if len(out) > 6 else ''})" if out else "",
+                    f"{len(part)} partly inside ({', '.join(part[:6])}{'…' if len(part) > 6 else ''})"
+                    if part else ""])) + f" of {len(cover)}.")
+            else:
+                lines.append(f"All {len(cover)} targets are inside your licences.")
+        self.lic_note.setText("<br>".join(lines))
+        self.lic_remove.setEnabled(True)
+
+    def add_licence(self) -> None:
+        cfg = self.cfg()
+        if cfg is None:
+            return
+        dlg = LicenceDialog(self)
+        if dlg.exec() != QDialog.DialogCode.Accepted or dlg.result_gdf is None:
+            return
+        try:
+            saved = licences.save(cfg, dlg.result_gdf)
+        except Exception as e:  # noqa: BLE001
+            QMessageBox.warning(self, "Licence not added", str(e))
+            return
+        self.win.log(f"Licence {', '.join(dlg.result_gdf['licence'])} added; the project has {len(saved)}. "
+                     + " ".join(n[:1].upper() + n[1:] + "." for n in dlg.notes) + "\n")
+        self.win.refresh_all()
+
+    def remove_licence(self) -> None:
+        cfg = self.cfg()
+        rows = self.lic_table.selectionModel().selectedRows() if self.lic_table.selectionModel() else []
+        frame = self.lic_table.model().frame()
+        if cfg is None or frame is None or not len(frame):
+            return
+        number = str(frame.iloc[rows[0].row() if rows else 0]["licence"])
+        if not rows and len(frame) > 1:
+            QMessageBox.information(self, "Remove a licence", "Select the licence to remove first.")
+            return
+        if QMessageBox.question(self, "Remove a licence",
+                                f"Take licence {number} out of the project? Plans made since stay as they are; "
+                                "plan again to use the change.") != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            licences.remove(cfg, [number])
+        except Exception as e:  # noqa: BLE001
+            QMessageBox.warning(self, "Licence not removed", str(e))
+            return
+        self.win.log(f"Licence {number} removed.\n")
+        self.win.refresh_all()
 
     def _coverage_card(self) -> Card:
         card = Card("Coverage in the study area", "the model learns only where a layer has data")
@@ -574,6 +705,7 @@ class ProjectPage(Page):
         if cfg is None:
             return
         self._refresh_satellite(cfg)
+        self._refresh_licences(cfg)
         raw = proj.read_config(self.win.cfg_path)
         self.name.setText(raw.get("project", {}).get("description") or cfg.name)
         self.commodity.setCurrentText(cfg.model.commodity)
@@ -1080,9 +1212,15 @@ class ProspectivityPage(Page):
         card = Card(None)
         bar_frame = QFrame()
         bar_frame.setObjectName("cardHead")
-        bar = QHBoxLayout(bar_frame)
-        bar.setContentsMargins(10, 6, 12, 6)
+        rows = QVBoxLayout(bar_frame)  # two rows, so the bands and every layer fit a 1366-pixel laptop screen
+        rows.setContentsMargins(10, 6, 12, 6)
+        rows.setSpacing(5)
+        bar = QHBoxLayout()
         bar.setSpacing(10)
+        layers = QHBoxLayout()
+        layers.setSpacing(12)
+        rows.addLayout(bar)
+        rows.addLayout(layers)
         seg = QHBoxLayout()
         seg.setSpacing(0)
         self.band_group = QButtonGroup(self)
@@ -1103,18 +1241,23 @@ class ProspectivityPage(Page):
             seg.addWidget(b)
         self.band_group.buttonClicked.connect(lambda b: self.mapview.show_band(b.property("band")))
         bar.addLayout(seg)
+        bar.addStretch(1)
         self.layer_boxes = {}
         for key, label in (("targets", "Targets"), ("occurrences", "Occurrences"), ("faults", "Faults"),
-                           ("soil_anomalies", "Soil anomalies"), ("sample_next", "Sample next")):
+                           ("soil_anomalies", "Soil anomalies"), ("sample_next", "Sample next"),
+                           ("licences", "Licences")):
             cb = QCheckBox(label)
             cb.setChecked(key not in ("soil_anomalies", "sample_next"))
             if key == "sample_next":
                 cb.setToolTip("The best sites to sample next (yellow diamonds), spread apart: uncertain ground "
                               "near the target line. outputs/sample_next.gpkg")
+            if key == "licences":
+                cb.setToolTip("Your mining licences (amber outlines), added on Project & data")
+                cb.hide()
             cb.toggled.connect(lambda on, k=key: self.mapview.set_layer_visible(k, on))
-            bar.addWidget(cb)
+            layers.addWidget(cb)
             self.layer_boxes[key] = cb
-        bar.addStretch(1)
+        layers.addStretch(1)
         card.body.addWidget(bar_frame)
         self.mapview = MapView()
         self.mapview.target_clicked.connect(self._map_clicked)
@@ -1182,6 +1325,8 @@ class ProspectivityPage(Page):
             for name, cb in self.layer_boxes.items():
                 there = data is not None and (name in self.mapview.groups)
                 cb.setEnabled(there)
+                if name == "licences":  # only for projects that have licences
+                    cb.setVisible(there)
                 self.mapview.set_layer_visible(name, cb.isChecked())
             has_next = data is not None and "sample_next" in data["bands"]
             self.band_group.button(3).setEnabled(has_next)
@@ -1260,14 +1405,31 @@ class ProspectivityPage(Page):
             f"{t['area_km2']:.1f} km² · mean score {t['mean_score']:.2f}"
             + (f" · uncertainty ±{unc:.2f}" if unc == unc else "")
             + f"<br>{known} known occurrence{'s' if known != 1 else ''} inside"
+            + self._licence_html(t)
             + (f"<br><span style='color:{theme.WARN}'>The {' and '.join(stale)} predate the last training; target "
                "numbers may have changed since.</span>" if stale else ""))
         self.pop_why.setText(self._why_html(tid))
         self.pop_drone.setText("Show flight plans" if tid in plans["drone"]["ids"] else "Plan drone survey")
         self.pop_soil.setText("Show sampling plan" if tid in plans["soil"]["ids"] else "Plan soil sampling")
+        cfg = self.cfg()
+        outside = "in_licence_pct" in t and t["in_licence_pct"] <= 0
+        for b, planned, stay in ((self.pop_drone, tid in plans["drone"]["ids"], cfg and cfg.survey.stay_in_licence),
+                                 (self.pop_soil, tid in plans["soil"]["ids"], cfg and cfg.field.stay_in_licence)):
+            blocked = bool(outside and stay and not planned)
+            b.setEnabled(not blocked and not self.win.busy.isVisible())
+            b.setToolTip("Outside your licences: plans stay inside them" if blocked else "")
         self.popup.show()
         self.popup.raise_()
         self.mapview.place_overlays()  # its height follows the text
+
+    @staticmethod
+    def _licence_html(t) -> str:
+        if "in_licence_pct" not in t:
+            return ""
+        pct = float(t["in_licence_pct"])
+        words = licences.status(t["licence"], pct)
+        colour = theme.BAD if pct <= 0 else theme.WARN if pct < 99.95 else theme.MUTED
+        return f"<br><span style='color:{colour}'>{'⚠ ' if pct < 99.95 else ''}{words[:1].upper() + words[1:]}</span>"
 
     def _why_html(self, tid: str) -> str:
         cfg = self.cfg()
@@ -1387,6 +1549,10 @@ class ProspectivityPage(Page):
         self.capture_caption.setVisible(self.capture.isVisibleTo(self.quality))
         targets = _read_layer(out / "targets.gpkg", "targets",
                               ["target_id", "status", "area_km2", "mean_score", "known_occurrences", "drivers"])
+        if targets is not None:
+            words = _licence_words(cfg, out / "targets.gpkg")
+            if words:
+                targets.insert(2, "licence", targets["target_id"].map(words).fillna(""))
         if targets is not None and "drivers" in targets:
             targets = targets.rename(columns={"drivers": "main drivers"})
         set_table(self.targets, targets)

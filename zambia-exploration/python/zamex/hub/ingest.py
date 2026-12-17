@@ -161,4 +161,8 @@ def ingest_all(cfg: Config) -> dict:
         report["fault_lines"] = ingest_faults(cfg, grid, hub)
     if cfg.occurrences:
         report["occurrences"] = ingest_occurrences(cfg, grid, hub)
+    if cfg.licences:
+        from zamex import licences
+
+        report["licences"] = licences.ingest(cfg, hub)
     return report

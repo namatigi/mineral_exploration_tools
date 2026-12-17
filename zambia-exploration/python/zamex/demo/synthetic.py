@@ -10,6 +10,10 @@ meet:
 * Sentinel-2 style clay and NDVI index grids
 * an occurrence table (CSV, lon/lat) with free-text commodities, including
   non-copper distractors that the commodity filter must drop
+* a mining licence written as a licence lists it: corner coordinates in
+  degrees, minutes and seconds on the Arc 1950 datum, on the 6-second
+  cadastre grid. It leaves the north-east of the area out, so some targets
+  fall outside it
 
 Deposits are placed where a sediment-hosted Cu model expects them: in the
 Lower Roan, close to the basement contact, favoured near faults, with subtle
@@ -211,5 +215,47 @@ def generate(cfg: Config, seed: int = 7, n_deposits: int = 30, reveal_fraction: 
     truth.parent.mkdir(parents=True, exist_ok=True)
     pd.DataFrame({"lon": np.round(hlon, 6), "lat": np.round(hlat, 6)}).to_csv(truth, index=False)
 
-    return {"deposits": len(dep), "revealed": len(revealed), "hidden": len(hidden),
-            "distractor_occurrences": 6, "grid": f"{grid.height} x {grid.width} cells at {res:.0f} m"}
+    out = {"deposits": len(dep), "revealed": len(revealed), "hidden": len(hidden),
+           "distractor_occurrences": 6, "grid": f"{grid.height} x {grid.width} cells at {res:.0f} m"}
+    if cfg.licences is not None:
+        out["licence"] = write_demo_licence(cfg)
+    return out
+
+
+DEMO_LICENCE = "DEMO-HQ-LEL"
+#: the licence's corners as fractions of the study area (west→east, south→north): all of it but the north-east
+DEMO_CORNERS = [(0.0, 0.0), (1.0, 0.0), (1.0, 0.62), (0.7, 0.62), (0.7, 1.0), (0.0, 1.0)]
+
+
+def _dms(value: float, pos: str, neg: str) -> str:
+    total = round(abs(value) * 3600)
+    return f"{total // 3600}°{total % 3600 // 60:02d}'{total % 60:02d}\"{neg if value < 0 else pos}"
+
+
+def demo_licence_text(bbox_wgs84) -> str:
+    """The demo licence's corners as a licence lists them (Arc 1950 latitude/longitude, 6-second grid)."""
+    w, s_, e, n = bbox_wgs84
+    lines = ["Corner  Latitude  Longitude"]
+    for i, (fx, fy) in enumerate(DEMO_CORNERS, start=1):
+        lon = round((w + fx * (e - w)) * 600) / 600  # 6 seconds = 1/600 degree
+        lat = round((s_ + fy * (n - s_)) * 600) / 600
+        lines.append(f"{i}  {_dms(lat, 'N', 'S')}  {_dms(lon, 'E', 'W')}")
+    return "\n".join(lines) + "\n"
+
+
+def write_demo_licence(cfg: Config) -> str:
+    """Write the demo's mining licence where ``licences:`` in the config points; returns its number."""
+    import datetime as dt
+
+    from zamex import licences
+
+    gdf, _ = licences.from_corners(
+        demo_licence_text(cfg.bbox_wgs84), licences.ARC_1950, licence=DEMO_LICENCE,
+        holder="Copperbelt Demo Exploration Ltd (SYNTHETIC)", type=licences.TYPES[0],
+        expires=(dt.date.today() + dt.timedelta(days=3 * 365)).isoformat())
+    path = cfg.resolve(cfg.licences.path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.unlink(missing_ok=True)
+    gdf.to_crs(licences.WGS_84)[licences.COLUMNS].to_file(path, layer=cfg.licences.layer or licences.LAYER,
+                                                          driver="GPKG")
+    return DEMO_LICENCE

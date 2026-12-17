@@ -62,6 +62,15 @@ layers:
     field: commodity             # free text such as "Cu-Co" or "Copper, cobalt" is fine
     source: GSD mineral occurrence records, legacy exploration reports
 
+# Your mining licences. Easiest: `zamex licence-add --corners corners.txt --licence 22270-HQ-LEL` with the
+# corner coordinates from the licence (Arc 1950 degrees, minutes, seconds); it fills this in. Or point at a
+# boundary file (GeoPackage, shapefile, KML). Drone surveys and soil sampling then stay inside the licences
+# (survey.stay_in_licence / field.stay_in_licence), and targets outside them are flagged.
+# licences:
+#   path: data/raw/licences/licences.gpkg
+#   layer: licences
+#   source: Zambia Mining Cadastre (portals.landfolio.com/Zambia)
+
 satellite:
   gee_project: your-gcp-project  # your Google Cloud project id with Earth Engine enabled
   start_date: "2025-05-01"       # dry season: less cloud and less green cover

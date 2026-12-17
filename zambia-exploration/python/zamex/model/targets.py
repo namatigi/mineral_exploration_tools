@@ -68,18 +68,35 @@ def extract_targets(rank_map: np.ndarray, score_map: np.ndarray, std_map: np.nda
     return gdf[COLUMNS]
 
 
-def load_targets(targets_path, target_ids=None, max_targets: int = 5, prefer_new: bool = True) -> gpd.GeoDataFrame:
+def load_targets(targets_path, target_ids=None, max_targets: int = 5, prefer_new: bool = True,
+                 licences: gpd.GeoDataFrame | None = None) -> gpd.GeoDataFrame:
     """Targets to follow up: the given IDs, or the top ``max_targets`` by rank,
-    with targets that have no known occurrence first when ``prefer_new``."""
+    with targets that have no known occurrence first when ``prefer_new``.
+
+    With ``licences`` (zamex.licences) the targets get ``licence`` and ``in_licence_pct`` columns, the top
+    targets are picked among those with ground inside the licences, and a target asked for by ID that lies
+    wholly outside them is refused."""
+    from zamex import licences as lic_mod
+
     if not targets_path.exists():
         raise FileNotFoundError("no targets yet; run `zamex train` first")
-    targets = gpd.read_file(targets_path, layer="targets")
+    targets = lic_mod.annotate(gpd.read_file(targets_path, layer="targets"), licences)
+    has_lic = "in_licence_pct" in targets.columns
     if target_ids:
         missing = sorted(set(target_ids) - set(targets["target_id"]))
         if missing:
             raise ValueError(f"unknown target ids {missing}")
         targets = targets[targets["target_id"].isin(target_ids)]
+        outside = sorted(targets.loc[targets["in_licence_pct"] <= 0, "target_id"]) if has_lic else []
+        if outside:
+            raise ValueError(f"{', '.join(outside)} {'is' if len(outside) == 1 else 'are'} outside your licences; "
+                             "check who holds that ground before any work there. To plan it anyway, set "
+                             "stay_in_licence: false under survey: or field: in the config")
     else:
+        if has_lic:
+            targets = targets[targets["in_licence_pct"] > 0]
+            if targets.empty:
+                raise ValueError("none of the targets has ground inside your licences")
         if prefer_new:  # new ideas first, each group still in rank order
             targets = targets.sort_values(["status", "rank"], key=lambda c: c.ne("new target") if c.name == "status" else c)
         targets = targets.head(max_targets)
